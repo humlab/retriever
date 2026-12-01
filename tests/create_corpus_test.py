@@ -407,6 +407,51 @@ def test_main_warns_when_different_articles_share_a_filename(tmp_path: Path, cap
     assert duplicates["count"].tolist() == [2]
 
 
+def test_main_keeps_both_copies_when_asked(tmp_path: Path, caplog: Any) -> None:
+    """With the flag, copies that differ are two articles with two filenames instead of one overwriting the other."""
+    (tmp_path / "export.txt").write_text(
+        "Innehållsförteckning:\n"
+        "\n"
+        "> Blixten: Här är läget, Source One, 2020-12-04 05:26\n"
+        "\n"
+        "> Blixten - Här är läget, Source One, 2020-12-04 05:26\n"
+        "\n\n"
+        "Blixten: Här är läget\nSource One, 2020-12-04 05:26\nPublicerat på webb.\n\nText one.\n"
+        "==============================================================================\n\n"
+        "Blixten - Här är läget\nSource One, 2020-12-04 05:26\nPublicerat på webb.\n\nText two.\n",
+        encoding="utf-8",
+    )
+
+    articles, logs = run_main(tmp_path, keep_all_copies=True)
+    base = "source_one_blixten_här_är_läget_202012040526_webb"
+
+    assert sorted(f.name for f in articles.iterdir() if f.suffix == ".txt") == [f"{base}.txt", f"{base}_2.txt"]
+    assert "Text one." in (articles / f"{base}.txt").read_text(encoding="utf-8")
+    assert "Text two." in (articles / f"{base}_2.txt").read_text(encoding="utf-8")
+
+    # the index names are the file names, and nothing here was called a duplicate
+    index = pd.read_csv(logs / "document_index.csv", sep=";", dtype={"year": str})
+    assert list(index.document_name) == [base, f"{base}_2"]
+    assert "Removed 0 duplicates" in caplog.text
+
+
+def test_main_refuses_an_unknown_log_level(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="Unknown log level 'WARNNG'"):
+        retriever.create_corpus.main(str(tmp_path), log_level="WARNNG")
+
+    # the folders are made after the level is checked, so a typo on the command line leaves nothing behind
+    assert not (tmp_path / "processed").exists()
+    assert not (tmp_path / "logs").exists()
+
+
+def test_main_keeps_only_the_level_it_was_given(export_dir: Path) -> None:
+    _articles, logs = run_main(export_dir, log_level="warning")
+    assert "Run summary" not in (logs / "run.log").read_text(encoding="utf-8")
+
+    _articles, logs = run_main(export_dir)
+    assert "Run summary" in (logs / "run.log").read_text(encoding="utf-8")
+
+
 class _ReversedListdir:
     """Stands in for the os module and hands back files in reverse order."""
 

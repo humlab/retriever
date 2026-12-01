@@ -359,17 +359,20 @@ def log_diffs(duplicates: pd.DataFrame, level: str = "DEBUG") -> None:
             logger.log(level, f"Differences for {name}:\n{diff_text}")
 
 
-def deduplicate(document_index: pd.DataFrame, log_folder: str) -> pd.DataFrame:
+def deduplicate(document_index: pd.DataFrame, log_folder: str, keep_all_copies: bool = False) -> pd.DataFrame:
     """Collapse copies of one article, write what the copies differ in, and hand back the rows that get saved.
 
     Args:
         document_index (pd.DataFrame): The whole index, one row per article read.
         log_folder (str): Folder duplicates.csv is written to.
+        keep_all_copies (bool, optional): Treat a copy as a copy only when its text is identical, and give the copies
+            that do differ a filename of their own. Defaults to False, which keeps the last copy of a filename.
 
     Returns:
-        pd.DataFrame: One row per article, each carrying the urls of every copy in its group.
+        pd.DataFrame: One row per article, each carrying the urls of every copy it was saved instead of.
     """
     keys = ["document_name", "source", "date", "media"]
+    subset = keys + ["article_text"] if keep_all_copies else keys  # with the flag, different text is a different article
     duplicates: pd.DataFrame = document_index[document_index.duplicated(subset=keys, keep=False)]
     logger.info(f"Found {len(duplicates)} non-unique articles")
 
@@ -388,17 +391,31 @@ def deduplicate(document_index: pd.DataFrame, log_folder: str) -> pd.DataFrame:
     texts_per_name = document_index.groupby("document_name")["article_text"].nunique()
     collided: list[Any] = list(texts_per_name[texts_per_name > 1].index)
     for name in collided:
-        logger.debug(f"Different articles share the file '{name}.txt'; only the last one was saved")
+        logger.debug(f"Different articles share the file '{name}.txt'")
     if collided:
         logger.warning(f"Filename collisions: {len(collided)}, the names are at DEBUG")
 
-    # The last article of a group is kept, and takes the urls of the copies that are not saved
-    document_index = document_index.drop_duplicates(subset=keys, keep="last")
-    merged = document_index.merge(duplicates[keys + ["urls"]], on=keys, how="left")
-    # a kept row is part of its group, so the group's urls already include its own; rows outside a group keep theirs
-    group_urls = merged.urls.fillna("")
-    document_index["url"] = [group if group else url for url, group in zip(document_index.url, group_urls)]
-    logger.info(f"Removed {duplicates['count'].sum() - len(duplicates)} duplicates")
+    # The urls of the copies that are not saved would exist only in duplicates.csv, so the article that takes their
+    # place carries them. Grouped on the same columns the copies are dropped on, so a copy that is kept on its own
+    # (keep_all_copies) does not pick up the urls of the copy it no longer stands for.
+    document_index["group"] = document_index.groupby(subset, dropna=False).ngroup()
+    urls_by_group = document_index.groupby("group")["url"].apply(join_urls)
+    before: int = len(document_index)
+    document_index = document_index.drop_duplicates(subset=subset, keep="last")
+    joined = urls_by_group.reindex(document_index.group)
+    document_index["url"] = [urls if urls else url for urls, url in zip(joined, document_index.url)]
+    document_index = document_index.drop(columns=["group"])
+
+    if keep_all_copies:
+        # names are slugged, so copies that differ can still want the same file; with every copy kept it gets a number
+
+        def suffix(number: int) -> str:
+            return "" if number == 0 else f"_{number + 1}"
+
+        document_index["document_name"] = document_index.document_name + document_index.groupby("document_name").cumcount().apply(suffix)
+        document_index["filename"] = document_index.document_name + ".txt"
+
+    logger.info(f"Removed {before - len(document_index)} duplicates")
     return document_index
 
 
@@ -469,12 +486,14 @@ def run_summary(index: pd.DataFrame, read: int, saved: int, output_folder: str, 
     return f"Run summary: {read} articles read, {saved} saved to {output_folder}, {missing} with missing values{credits_part}"
 
 
-def main(
+def main(  # noqa: PLR0913, PLR0917 - these are the options of the command line, not parameters to split up
     input_folder: str,
     toc_name: str = "Innehållsförteckning:",
     stop_words: str | None = None,
     remove_captions: bool = False,
     remove_copyright: bool = True,
+    log_level: str = "INFO",
+    keep_all_copies: bool = False,
 ) -> None:
     """Main function.
 
@@ -485,14 +504,22 @@ def main(
         stop_words (str, optional): Stop words. A string with stop words separated by '|'. Defaults to None.
         remove_captions (bool, optional): Remove captions from article. Defaults to False.
         remove_copyright (bool, optional): Remove copyright string from article. Defaults to True.
+        log_level (str, optional): The lowest level run.log keeps. Defaults to "INFO".
+        keep_all_copies (bool, optional): Save copies whose text differs as articles of their own, instead of keeping
+            the last copy of a filename. Defaults to False.
     """
+    level = log_level.upper()
+    try:
+        logger.level(level)
+    except ValueError:
+        raise ValueError(f"Unknown log level {log_level!r}, use TRACE, DEBUG, INFO, SUCCESS, WARNING, ERROR or CRITICAL") from None
     run: str = datetime.now().strftime("%Y-%m-%d_%H%M%S")
     output_folder: str = f"{PROCESSED_FOLDER}/{run}"
     log_folder: str = f"{LOGS_FOLDER}/{run}"
     os.makedirs(output_folder, exist_ok=True)
     os.makedirs(log_folder, exist_ok=True)
 
-    handler_id: int = logger.add(f"{log_folder}/run.log", level="INFO", encoding="utf8", mode="w")
+    handler_id: int = logger.add(f"{log_folder}/run.log", level=level, encoding="utf8", mode="w")
     if remove_captions:
         logger.info("Removing captions should be done with care: a credit glued into the text is not easily separable.")
     try:
@@ -524,7 +551,7 @@ def main(
 
         read: int = len(document_index)
 
-        document_index = deduplicate(document_index, log_folder)
+        document_index = deduplicate(document_index, log_folder, keep_all_copies)
         logger.info(f"Saving {len(document_index)} unique articles")
 
         # Save articles to txt files
