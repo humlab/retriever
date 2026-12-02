@@ -196,8 +196,18 @@ def remove_copyright_string(article: str) -> str:
     elif "©" not in article.rsplit("\n", maxsplit=1)[-1]:
         logger.warning(f"Copyright string not in last line of article: {title!r}")
 
+    head, _, last_line = article.rpartition("\n")
+    if "©" not in last_line:
+        return article.strip()
+
     # the export glues the copyright text to the last line of the article, behind its " |" footer separator
-    return re.sub(r"(?:\s*\|)*\s*©.*$", "", article).strip()
+    last_line = re.sub(r"(?:\s*\|)*\s*$", "", last_line[: last_line.rfind("©")])
+    stripped_article = f"{head}\n{last_line}".strip()
+
+    if "©" in stripped_article:
+        logger.warning(f"Additional © found in article: {title!r}")
+
+    return stripped_article
 
 
 CREDIT_LABEL = r"(?:Image-text:\s*)?Bild:\s*"
