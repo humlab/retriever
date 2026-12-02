@@ -435,21 +435,32 @@ def test_main_keeps_both_copies_when_asked(tmp_path: Path, caplog: Any) -> None:
     assert "Removed 0 duplicates" in caplog.text
 
 
-def test_main_refuses_an_unknown_log_level(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="Unknown log level 'WARNNG'"):
-        retriever.create_corpus.main(str(tmp_path), log_level="WARNNG")
+def test_resolve_log_level_moves_one_step_per_flag() -> None:
+    assert retriever.create_corpus.resolve_log_level(0) == "WARNING"
+    assert retriever.create_corpus.resolve_log_level(1) == "INFO"
+    assert retriever.create_corpus.resolve_log_level(2) == "DEBUG"
+    assert retriever.create_corpus.resolve_log_level(3) == "TRACE"
+    # more flags than levels, and a count that never comes from the command line, both stay inside the list
+    assert retriever.create_corpus.resolve_log_level(9) == "TRACE"
+    assert retriever.create_corpus.resolve_log_level(-1) == "WARNING"
 
-    # the folders are made after the level is checked, so a typo on the command line leaves nothing behind
-    assert not (tmp_path / "processed").exists()
-    assert not (tmp_path / "logs").exists()
 
-
-def test_main_keeps_only_the_level_it_was_given(export_dir: Path) -> None:
-    _articles, logs = run_main(export_dir, log_level="warning")
-    assert "Run summary" not in (logs / "run.log").read_text(encoding="utf-8")
-
+def test_main_keeps_the_run_summary_only_when_asked(export_dir: Path) -> None:
     _articles, logs = run_main(export_dir)
+    run_log = (logs / "run.log").read_text(encoding="utf-8")
+    assert "Run summary" not in run_log
+    assert "WARNING" in run_log  # a run keeps the problems it ran into, and nothing else
+
+    _articles, logs = run_main(export_dir, verbose=1)
     assert "Run summary" in (logs / "run.log").read_text(encoding="utf-8")
+
+
+def test_main_writes_the_per_article_detail_only_at_debug(export_dir: Path) -> None:
+    _articles, logs = run_main(export_dir, verbose=1)
+    assert "Removing header from article" not in (logs / "run.log").read_text(encoding="utf-8")
+
+    _articles, logs = run_main(export_dir, verbose=2)
+    assert "Removing header from article" in (logs / "run.log").read_text(encoding="utf-8")
 
 
 class _ReversedListdir:

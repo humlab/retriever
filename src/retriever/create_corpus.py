@@ -1,8 +1,9 @@
 import difflib
 import os
 import re
+import sys
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 
 import pandas as pd
 import typer
@@ -13,6 +14,10 @@ MAX_NOT_MATCHED_LINES = 2  # lines without a ">" in a row, after the toc, before
 MAX_TITLE_CHARS = 100  # longest name this makes is 159 characters, against 255 for a name and 260 for a path
 PROCESSED_FOLDER = "data/processed"  # article text, one subfolder per run
 LOGS_FOLDER = "data/logs"  # run.log and the csv files, one subfolder per run
+
+# A run keeps quiet unless asked: each -v moves one step up this list.
+VERBOSITY_LEVELS: tuple[str, ...] = ("WARNING", "INFO", "DEBUG", "TRACE")
+CONSOLE_FORMAT: str = "<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>"
 
 
 def get_toc(filename: str, toc_name: str) -> tuple[list[list[int | str | Any]], int]:
@@ -486,13 +491,45 @@ def run_summary(index: pd.DataFrame, read: int, saved: int, output_folder: str, 
     return f"Run summary: {read} articles read, {saved} saved to {output_folder}, {missing} with missing values{credits_part}"
 
 
+def resolve_log_level(verbose: int) -> str:
+    """Turn the number of -v flags into a log level.
+
+    Args:
+        verbose (int): How many times -v was given.
+
+    Returns:
+        str: WARNING without a flag, then INFO, DEBUG and TRACE, one step per flag; further flags stay at TRACE.
+    """
+    step: int = min(max(verbose, 0), len(VERBOSITY_LEVELS) - 1)
+    return VERBOSITY_LEVELS[step]
+
+
+def add_console_handler(level: str) -> int:
+    """Add the handler the terminal shows, and hand back its id.
+
+    Args:
+        level (str): The lowest level the terminal shows.
+
+    Returns:
+        int: The id of the handler that was added.
+    """
+    # loguru adds a stderr handler that logs every level and offers no way to change its level, so it goes.
+    # A second run in the same process finds it already gone, which leaves nothing to replace.
+    try:
+        logger.remove(0)
+    except ValueError:
+        pass
+
+    return logger.add(sys.stderr, level=level, format=CONSOLE_FORMAT)
+
+
 def main(  # noqa: PLR0913, PLR0917 - these are the options of the command line, not parameters to split up
     input_folder: str,
     toc_name: str = "Innehållsförteckning:",
     stop_words: str | None = None,
     remove_captions: bool = False,
     remove_copyright: bool = True,
-    log_level: str = "INFO",
+    verbose: Annotated[int, typer.Option("-v", "--verbose", count=True, help="Say more: -v for progress, -vv for detail.")] = 0,
     keep_all_copies: bool = False,
 ) -> None:
     """Main function.
@@ -504,21 +541,19 @@ def main(  # noqa: PLR0913, PLR0917 - these are the options of the command line,
         stop_words (str, optional): Stop words. A string with stop words separated by '|'. Defaults to None.
         remove_captions (bool, optional): Remove captions from article. Defaults to False.
         remove_copyright (bool, optional): Remove copyright string from article. Defaults to True.
-        log_level (str, optional): The lowest level run.log keeps. Defaults to "INFO".
+        verbose (int, optional): How many -v flags were given. The terminal and run.log keep warnings and errors by
+            default, progress lines at -v, and per-article detail at -vv. Defaults to 0.
         keep_all_copies (bool, optional): Save copies whose text differs as articles of their own, instead of keeping
             the last copy of a filename. Defaults to False.
     """
-    level = log_level.upper()
-    try:
-        logger.level(level)
-    except ValueError:
-        raise ValueError(f"Unknown log level {log_level!r}, use TRACE, DEBUG, INFO, SUCCESS, WARNING, ERROR or CRITICAL") from None
+    level: str = resolve_log_level(verbose)
     run: str = datetime.now().strftime("%Y-%m-%d_%H%M%S")
     output_folder: str = f"{PROCESSED_FOLDER}/{run}"
     log_folder: str = f"{LOGS_FOLDER}/{run}"
     os.makedirs(output_folder, exist_ok=True)
     os.makedirs(log_folder, exist_ok=True)
 
+    console_id: int = add_console_handler(level)
     handler_id: int = logger.add(f"{log_folder}/run.log", level=level, encoding="utf8", mode="w")
     if remove_captions:
         logger.info("Removing captions should be done with care: a credit glued into the text is not easily separable.")
@@ -567,6 +602,7 @@ def main(  # noqa: PLR0913, PLR0917 - these are the options of the command line,
         logger.info(summary)
     finally:
         logger.remove(handler_id)
+        logger.remove(console_id)
 
 
 def cli() -> None:
