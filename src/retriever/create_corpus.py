@@ -2,6 +2,7 @@ import difflib
 import os
 import re
 import sys
+import zipfile
 from datetime import datetime
 from typing import Annotated, Any
 
@@ -14,6 +15,7 @@ MAX_NOT_MATCHED_LINES = 2  # lines without a ">" in a row, after the toc, before
 MAX_TITLE_CHARS = 100  # longest name this makes is 159 characters, against 255 for a name and 260 for a path
 PROCESSED_FOLDER = "data/processed"  # article text, one subfolder per run
 LOGS_FOLDER = "data/logs"  # run.log and the csv files, one subfolder per run
+DOCUMENT_INDEX_NAME = "document_index.csv"  # also the name used inside the archive
 
 # A run keeps quiet unless asked: each -v moves one step up this list.
 VERBOSITY_LEVELS: tuple[str, ...] = ("WARNING", "INFO", "DEBUG", "TRACE")
@@ -469,14 +471,33 @@ def save_articles(document_index: pd.DataFrame, folder: str) -> int:
     return len([name for name in os.listdir(folder) if name.endswith(".txt")])
 
 
-def run_summary(index: pd.DataFrame, read: int, saved: int, output_folder: str, remove_captions: bool) -> str:
+def save_archive(document_index: pd.DataFrame, public_index: pd.DataFrame, filename: str) -> int:
+    """Write the articles and the document index into one zip archive.
+
+    Args:
+        document_index (pd.DataFrame): The articles to save, with their filename column.
+        public_index (pd.DataFrame): The document index as it is published in `document_index.csv`.
+        filename (str): The zip file to write.
+
+    Returns:
+        int: The number of article files in the archive.
+    """
+    with zipfile.ZipFile(filename, "w", zipfile.ZIP_DEFLATED) as archive:
+        for _, metadata in document_index.iterrows():
+            archive.writestr(metadata["filename"], metadata["title"] + "\n\n" + metadata["article_text"])
+        # utf-8-sig, because the document_index.csv written for a folder run carries a BOM
+        archive.writestr(DOCUMENT_INDEX_NAME, public_index.to_csv(index=False, sep=";").encode("utf-8-sig"))
+    return len(document_index)
+
+
+def run_summary(index: pd.DataFrame, read: int, saved: int, output: str, remove_captions: bool) -> str:
     """One line about what the run did, at a level run.log keeps.
 
     Args:
         index (pd.DataFrame): The index while its internal columns are still there, so the credit counts can be read.
         read (int): Articles read, before duplicates were dropped.
         saved (int): Article files written.
-        output_folder (str): Folder the articles were written to.
+        output (str): The folder or zip file the articles were written to.
         remove_captions (bool): Whether captions were removed from the articles.
 
     Returns:
@@ -488,7 +509,7 @@ def run_summary(index: pd.DataFrame, read: int, saved: int, output_folder: str, 
         credits_part = f", {cut} of {seen} credits cut ({cut / seen * 100:.1f} %)"
 
     missing: int = int(index.drop(columns=["pages", "media"]).isnull().any(axis=1).sum())
-    return f"Run summary: {read} articles read, {saved} saved to {output_folder}, {missing} with missing values{credits_part}"
+    return f"Run summary: {read} articles read, {saved} saved to {output}, {missing} with missing values{credits_part}"
 
 
 def resolve_log_level(verbose: int) -> str:
@@ -531,6 +552,7 @@ def main(  # noqa: PLR0913, PLR0917 - these are the options of the command line,
     remove_copyright: bool = True,
     verbose: Annotated[int, typer.Option("-v", "--verbose", count=True, help="Say more: -v for progress, -vv for detail.")] = 0,
     keep_all_copies: bool = False,
+    zip_output: bool = False,
 ) -> None:
     """Main function.
 
@@ -545,12 +567,17 @@ def main(  # noqa: PLR0913, PLR0917 - these are the options of the command line,
             default, progress lines at -v, and per-article detail at -vv. Defaults to 0.
         keep_all_copies (bool, optional): Save copies whose text differs as articles of their own, instead of keeping
             the last copy of a filename. Defaults to False.
+        zip_output (bool, optional): Write the articles and the document index to one zip file instead of a folder of
+            .txt files. Defaults to False.
     """
     level: str = resolve_log_level(verbose)
     run: str = datetime.now().strftime("%Y-%m-%d_%H%M%S")
-    output_folder: str = f"{PROCESSED_FOLDER}/{run}"
+    # a folder of .txt files, or one zip holding them next to the document index
+    output: str = f"{PROCESSED_FOLDER}/{run}.zip" if zip_output else f"{PROCESSED_FOLDER}/{run}"
     log_folder: str = f"{LOGS_FOLDER}/{run}"
-    os.makedirs(output_folder, exist_ok=True)
+    os.makedirs(PROCESSED_FOLDER, exist_ok=True)
+    if not zip_output:
+        os.makedirs(output, exist_ok=True)
     os.makedirs(log_folder, exist_ok=True)
 
     console_id: int = add_console_handler(level)
@@ -589,15 +616,19 @@ def main(  # noqa: PLR0913, PLR0917 - these are the options of the command line,
         document_index = deduplicate(document_index, log_folder, keep_all_copies)
         logger.info(f"Saving {len(document_index)} unique articles")
 
-        # Save articles to txt files
-        saved: int = save_articles(document_index, output_folder)
-        logger.success(f"Saved {saved} articles to {output_folder}")
-        summary = run_summary(document_index, read, saved, output_folder, remove_captions)
+        # The summary reads the credit counts, and the archive needs the article text,
+        # so both are taken before the internal columns are dropped.
+        summary: str = run_summary(document_index, read, len(document_index), output, remove_captions)
+        public_index: pd.DataFrame = document_index.drop(
+            columns=["article_text", "full_text", "header", "toc_line_number", "credits", "credits_left"]
+        )
+
+        saved: int = save_archive(document_index, public_index, output) if zip_output else save_articles(document_index, output)
+        logger.success(f"Saved {saved} articles to {output}")
 
         # Save document_index to csv
-        document_index = document_index.drop(columns=["article_text", "full_text", "header", "toc_line_number", "credits", "credits_left"])
-        document_index.to_csv(f"{log_folder}/document_index.csv", index=False, sep=";", encoding="utf-8-sig")
-        logger.success(f"Saved document_index to {log_folder}/document_index.csv")
+        public_index.to_csv(f"{log_folder}/{DOCUMENT_INDEX_NAME}", index=False, sep=";", encoding="utf-8-sig")
+        logger.success(f"Saved document_index to {log_folder}/{DOCUMENT_INDEX_NAME}")
         # one line about the whole run, at the level run.log keeps
         logger.info(summary)
     finally:

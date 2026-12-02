@@ -1,4 +1,5 @@
 import os
+import zipfile
 from pathlib import Path
 from typing import Any, LiteralString
 
@@ -117,6 +118,50 @@ def test_create_corpus_raises_when_toc_and_articles_differ() -> None:
 
     with pytest.raises(ValueError, match="1 table of contents entries but 2 articles"):
         retriever.create_corpus.create_corpus(toc, ["article one", "article two"])
+
+
+def test_save_archive_holds_the_articles_and_the_document_index(tmp_path: Path) -> None:
+    document_index = pd.DataFrame(
+        {
+            "filename": ["article_one.txt", "article_two.txt"],
+            "title": ["Article One", "Article Two"],
+            "article_text": ["Text one.", "Text two."],
+            "document_id": [0, 1],
+        }
+    )
+    archive_file = tmp_path / "corpus.zip"
+
+    saved = retriever.create_corpus.save_archive(document_index, document_index.drop(columns=["article_text"]), str(archive_file))
+
+    assert saved == len(document_index)
+    with zipfile.ZipFile(archive_file) as archive:
+        assert sorted(archive.namelist()) == ["article_one.txt", "article_two.txt", "document_index.csv"]
+        assert archive.read("article_one.txt").decode("utf-8") == "Article One\n\nText one."
+        index_lines = archive.read("document_index.csv").decode("utf-8-sig").splitlines()
+    assert index_lines[0] == "filename;title;document_id"
+    assert index_lines[1] == "article_one.txt;Article One;0"
+
+
+def test_main_writes_one_archive_instead_of_a_folder(input_file: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    processed_folder = tmp_path / "processed"
+    logs_folder = tmp_path / "logs"
+    monkeypatch.setattr(retriever.create_corpus, "PROCESSED_FOLDER", str(processed_folder))
+    monkeypatch.setattr(retriever.create_corpus, "LOGS_FOLDER", str(logs_folder))
+
+    retriever.create_corpus.main(str(input_file.parent), toc_name="Innehållsförteckning:", zip_output=True)
+
+    archives = list(processed_folder.glob("*.zip"))
+    assert len(archives) == 1
+    assert len(list(processed_folder.iterdir())) == 1  # no run folder next to the archive
+
+    with zipfile.ZipFile(archives[0]) as archive:
+        names = archive.namelist()
+    assert "document_index.csv" in names
+    assert sorted(name for name in names if name.endswith(".txt")) == [
+        "source_one_title_one_202012040526_webb.txt",
+        "source_two_title_two_202312040432_print.txt",
+    ]
+    assert len(list(logs_folder.glob("*/document_index.csv"))) == 1
 
 
 def test_create_corpus_keeps_row_with_unparsable_date() -> None:
