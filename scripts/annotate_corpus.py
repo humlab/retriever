@@ -5,6 +5,7 @@ dehyphenated, split into sentences and tokens, tagged with Stanza, and written a
 input is either a folder of `.txt` files or the zip the builder writes with `--zip-output`.
 """
 
+import sys
 import zipfile
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -15,11 +16,14 @@ import pandas as pd
 import typer
 from loguru import logger
 
-from dehyphenation import SwedishDehyphenator
-from logs import add_console_handler, resolve_log_level
-from tagging import StanzaTagger, Tagger
-from tokenization import SegmenterRepository
-from vrt import TaggedText, write_vrt
+# the shared modules sit next to this folder, so the script works from a checkout without an install
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+from dehyphenation import SwedishDehyphenator  # noqa: E402
+from logs import add_console_handler, resolve_log_level  # noqa: E402
+from tagging import StanzaTagger, Tagger  # noqa: E402
+from tokenization import SegmenterRepository  # noqa: E402
+from vrt import TaggedText, write_vrt  # noqa: E402
 
 VRT_FOLDER = "data/vrt"  # one subfolder per run
 DEHYPHEN_FOLDER = "data/dehyphen"  # word frequencies, whitelist and unresolved forms

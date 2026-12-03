@@ -25,6 +25,6 @@ create_corpus:
 	@uv run python scripts/prepare_retriever_corpus.py --zip-output data/input
 
 annotate:
-	@uv run python src/annotate_corpus.py data/processed
+	@uv run python scripts/annotate_corpus.py data/processed
 
 .PHONY: clean coverage format ruff test typing create_corpus annotate

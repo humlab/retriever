@@ -16,13 +16,12 @@ uv sync
 ```
 
 The modules are not a package. `src/` holds the library modules and `scripts/` holds the commands, so both are run from the checkout.
-
 ## Layout
 
 | Path | Contents |
 |---|---|
 | `scripts/prepare_retriever_corpus.py` | Turns Retriever exports into article files and `document_index.csv` |
-| `src/annotate_corpus.py` | The annotation pipeline and its command line |
+| `scripts/annotate_corpus.py` | The annotation pipeline and its command line |
 | `src/dehyphenation.py` | Swedish dehyphenation, extracted from `pyriksprot` |
 | `src/tokenization.py` | Swedish sentence splitting and tokenization, with the models in `src/resources/` |
 | `src/tagging.py` | Stanza lemma and part-of-speech tagging |
@@ -56,7 +55,7 @@ The annotation pipeline turns a text corpus into a dehyphenated, part-of-speech 
 
 ```sh
 uv sync --extra annotate
-uv run python src/annotate_corpus.py data/processed/<run timestamp> --stanza-datadir /data/sparv/models/stanza
+uv run python scripts/annotate_corpus.py data/processed/<run timestamp> --stanza-datadir /data/sparv/models/stanza
 ```
 
 The source is either a run folder or the zip `--zip-output` writes. Each run writes one `.vrt` file per document, `vrt_index.csv`, and `run.log` to `data/vrt/<run timestamp>/`.
