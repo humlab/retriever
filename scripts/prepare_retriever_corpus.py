@@ -1,14 +1,27 @@
+"""Turn Retriever text exports into a plain-text corpus and its document index.
+
+Each export is split into one file per article, article metadata is collected into `document_index.csv`,
+and duplicates are collapsed. The article files and the index are either written to a run folder or, with
+`--zip-output`, packed into one zip archive.
+"""
+
 import difflib
 import os
 import re
 import sys
 import zipfile
 from datetime import datetime
-from typing import Annotated, Any
+from pathlib import Path
+from typing import Annotated, Any, cast
 
 import pandas as pd
 import typer
 from loguru import logger
+
+# the shared modules sit next to this folder, so the script works from a checkout without an install
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+from logs import add_console_handler, resolve_log_level  # noqa: E402
 
 MIN_HEADER_LENGTH = 3
 MAX_NOT_MATCHED_LINES = 2  # lines without a ">" in a row, after the toc, before the toc is taken to be over
@@ -16,10 +29,7 @@ MAX_TITLE_CHARS = 100  # longest name this makes is 159 characters, against 255 
 PROCESSED_FOLDER = "data/processed"  # article text, one subfolder per run
 LOGS_FOLDER = "data/logs"  # run.log and the csv files, one subfolder per run
 DOCUMENT_INDEX_NAME = "document_index.csv"  # also the name used inside the archive
-
-# A run keeps quiet unless asked: each -v moves one step up this list.
-VERBOSITY_LEVELS: tuple[str, ...] = ("WARNING", "INFO", "DEBUG", "TRACE")
-CONSOLE_FORMAT: str = "<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>"
+MIN_KEPT_RATIO = 0.75  # warn when cleaning keeps less than this share of the article text
 
 
 def get_toc(filename: str, toc_name: str) -> tuple[list[list[int | str | Any]], int]:
@@ -101,7 +111,6 @@ def get_articles(filename: str, offset: int) -> list[str]:
 def create_corpus(
     toc: list[list[int | str | Any]],
     articles: list[str],
-    stop_words: str | None = None,
     remove_captions: bool = False,
     remove_copyright: bool = False,
 ) -> pd.DataFrame:
@@ -110,7 +119,6 @@ def create_corpus(
     Args:
         toc (list[list[int  |  str  |  Any]]): Table of contents.
         articles (list[str]): List of articles.
-        stop_words (str, optional): Stop words. A string with stop words separated by '|'. Defaults to None.
         remove_captions (bool, optional): Remove captions from article. Defaults to False.
         remove_copyright (bool, optional): Remove copyright string from article. Defaults to False.
 
@@ -136,6 +144,7 @@ def create_corpus(
             "date": date,
             "toc_line_number": toc[i][3],
             "full_text": article,
+            "original_length": len(article),
             "header": "\n".join(headers),
             "media": extract_media(headers),
             "pages": extract_pages(headers),
@@ -144,9 +153,6 @@ def create_corpus(
 
         # Remove url from article
         cleaned_article = re.sub("(?:Läs hela artikeln på|Se webartikeln på) .*", "", cleaned_article).strip()
-
-        if stop_words:
-            cleaned_article = remove_stop_words_from_article(cleaned_article, stop_words)
 
         credits = len(re.findall(CREDIT_LABEL, cleaned_article)) if remove_captions else 0
         cleaned_article = remove_captions_from_article(cleaned_article) if remove_captions else cleaned_article
@@ -164,10 +170,18 @@ def create_corpus(
         if not cleaned_article:
             logger.warning(f"Empty article body: '{title}' ({source}, {date})")
 
+        row["cleaned_length"] = len(cleaned_article)
+
         row["article_text"] = cleaned_article
         row["credits"] = credits
         row["credits_left"] = credits_left
         rows.append(row)
+
+        # log if length has changed significantly
+        if cast(int, row["original_length"]) > 0 and cast(int, row["cleaned_length"]) / cast(int, row["original_length"]) < MIN_KEPT_RATIO:
+            logger.warning(
+                f"Article {i} has been reduced by more than 25%: '{title}' ({row['original_length']} => {row['cleaned_length']})"
+            )
 
     corpus = pd.DataFrame(rows)
     corpus["date_time"] = pd.to_datetime(corpus["date"], format="mixed", errors="coerce")
@@ -238,21 +252,6 @@ def remove_captions_from_article(article: str) -> str:
         cut = (line[: match.start()] + line[match.end() :].lstrip()).rstrip() if match else line
         lines.append(cut)
     return "\n".join(lines).strip()
-
-
-def remove_stop_words_from_article(article: str, stop_words: str) -> str:
-    """Remove "Stop word: " prefixes anywhere in the article text.
-
-    Args:
-        article (str): Article text.
-        stop_words (str): Stop words. A string with stop words separated by '|'.
-
-    Returns:
-        str: Article text without the stop words.
-    """
-    logger.debug(f"Removing stop words: '{', '.join(stop_words.split('|'))}'")
-    words = "|".join(re.escape(word) for word in stop_words.split("|") if word)
-    return re.sub(rf"({words}):\s?", "", article).strip()
 
 
 def check_title(title: object, article: str) -> None:
@@ -522,55 +521,21 @@ def run_summary(index: pd.DataFrame, read: int, saved: int, output: str, remove_
     return f"Run summary: {read} articles read, {saved} saved to {output}, {missing} with missing values{credits_part}"
 
 
-def resolve_log_level(verbose: int) -> str:
-    """Turn the number of -v flags into a log level.
-
-    Args:
-        verbose (int): How many times -v was given.
-
-    Returns:
-        str: WARNING without a flag, then INFO, DEBUG and TRACE, one step per flag; further flags stay at TRACE.
-    """
-    step: int = min(max(verbose, 0), len(VERBOSITY_LEVELS) - 1)
-    return VERBOSITY_LEVELS[step]
-
-
-def add_console_handler(level: str) -> int:
-    """Add the handler the terminal shows, and hand back its id.
-
-    Args:
-        level (str): The lowest level the terminal shows.
-
-    Returns:
-        int: The id of the handler that was added.
-    """
-    # loguru adds a stderr handler that logs every level and offers no way to change its level, so it goes.
-    # A second run in the same process finds it already gone, which leaves nothing to replace.
-    try:
-        logger.remove(0)
-    except ValueError:
-        pass
-
-    return logger.add(sys.stderr, level=level, format=CONSOLE_FORMAT)
-
-
 def main(  # noqa: PLR0913, PLR0917 - these are the options of the command line, not parameters to split up
     input_folder: str,
-    toc_name: str = "Innehållsförteckning:",
-    stop_words: str | None = None,
+    toc_name: str = "Nyheter:",
     remove_captions: bool = False,
     remove_copyright: bool = True,
     verbose: Annotated[int, typer.Option("-v", "--verbose", count=True, help="Say more: -v for progress, -vv for detail.")] = 0,
     keep_all_copies: bool = False,
     zip_output: bool = False,
 ) -> None:
-    """Main function.
+    """Prepare a Retriever corpus: one file per article, plus the document index.
 
     Args:
         input_folder (str): Folder with the export files.
         toc_name (str, optional): The words the export writes above its table of contents. Defaults to
-            "Innehållsförteckning:".
-        stop_words (str, optional): Stop words. A string with stop words separated by '|'. Defaults to None.
+            "Nyheter:".
         remove_captions (bool, optional): Remove captions from article. Defaults to False.
         remove_copyright (bool, optional): Remove copyright string from article. Defaults to True.
         verbose (int, optional): How many -v flags were given. The terminal and run.log keep warnings and errors by
@@ -605,7 +570,7 @@ def main(  # noqa: PLR0913, PLR0917 - these are the options of the command line,
             toc, offset = get_toc(filepath, toc_name)
             articles: list[str] = get_articles(filepath, offset)
 
-            corpus = create_corpus(toc, articles, stop_words, remove_captions, remove_copyright)
+            corpus = create_corpus(toc, articles, remove_captions, remove_copyright)
             if remove_captions and (left := int(corpus.credits_left.sum())) > 0:
                 logger.debug(f"Captions not recognised in {filename}: {left}")
 

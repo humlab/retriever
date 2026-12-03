@@ -13,16 +13,26 @@ dependencies = [
     "typer>=0.27.3",
 ]
 
-[project.scripts]
-retriever = "retriever.create_corpus:cli"
-
-[build-system]
-requires = ["uv_build>=0.13.3,<0.14.0"]
-build-backend = "uv_build"
+# The VRT pipeline needs a tagger and the Punkt sentence model's runtime. Kept out of the base install
+# because torch is large and only the annotate command uses it.
+[project.optional-dependencies]
+annotate = [
+    "nltk>=3.8.1",
+    "stanza>=1.10.1",
+    "torch>=2.0.1",
+]
 
 [tool.mypy]
 python_version = "3.15"
 strict = true
+# the modules sit flat in src/ and scripts/, so both go on the search path
+mypy_path = ["src", "scripts"]
+
+# The annotate extra is optional, so the tagger and the sentence model's runtime are not installed for a
+# base install. Their stubs are not needed to check this package.
+[[tool.mypy.overrides]]
+module = ["nltk", "nltk.*", "stanza", "stanza.*", "torch", "torch.*"]
+ignore_missing_imports = true
 
 [dependency-groups]
 dev = [
@@ -33,9 +43,22 @@ dev = [
     "ruff>=0.17.3",
 ]
 
+[tool.uv]
+package = false  # a flat set of modules run from the checkout, so there is nothing to build
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "scripts"]
+
+[tool.pylint]
+max-line-length = 140
+jobs = 0
+# Pylint matches ignore entries against directory and file base names, not paths.
+ignore = [".venv", "frontend", "node_modules", "docs", "graphify-out"]
+
 [tool.ruff]
 target-version = "py315"
 line-length = 140
+src = ["src", "scripts"]
 
 [tool.ruff.lint]
 select = [

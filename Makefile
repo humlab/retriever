@@ -9,19 +9,22 @@ coverage:
 	@uv run -m pytest --cov=src --cov-branch --cov-report=xml --cov-report=html
 
 format:
-	@uv run ruff format src tests
+	@uv run ruff format src scripts tests
 
 ruff:
-	@uv run ruff check --fix --output-format concise src tests
+	@uv run ruff check --fix --output-format concise src scripts tests
 
 test:
 	@uv run -m pytest
 
 typing:
-	@uv run mypy --strict src tests
+	@uv run mypy --strict src scripts tests
 
 
 create_corpus:
-	@uv run retriever --zip-output data/input
+	@uv run python scripts/prepare_retriever_corpus.py --zip-output data/input
 
-.PHONY: clean coverage format ruff test typing create_corpus
+annotate:
+	@uv run python src/annotate_corpus.py data/processed
+
+.PHONY: clean coverage format ruff test typing create_corpus annotate
