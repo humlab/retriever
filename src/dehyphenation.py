@@ -15,12 +15,16 @@ from loguru import logger
 
 
 class ParagraphMergeStrategy(IntEnum):
+    """Choose whether dehyphenated paragraphs retain their original separators."""
+
     DoNotMerge = 0
     MergeIfWordsOnlySeparatedByTwoNewlines = 1
     MergeAll = 2
 
 
 class WhitelistReason(IntEnum):
+    """Record why a form was added to the dehyphenation whitelist."""
+
     Undefined = 0
     HyphenatedCompound = 1
     Frequency = 2
@@ -29,32 +33,40 @@ class WhitelistReason(IntEnum):
 
 @dataclass
 class DehyphenationReport:
+    """Count dashed forms found, resolved, and left unchanged."""
+
     detected: int = 0
     resolved: int = 0
     left_dashed: int = 0
 
     @property
     def summary(self) -> str:
+        """Return the report counts as a short summary."""
         return f"{self.detected} dashed forms: {self.resolved} resolved, {self.left_dashed} left dashed"
 
     def __str__(self) -> str:
+        """Return the report summary."""
         return self.summary
 
 
 def store_dict(dictionary: dict[str, int], filename: str | Path) -> None:
+    """Write a string-to-integer dictionary to a pickle file."""
     with open(filename, "wb") as file:
         pickle.dump(dictionary, file, protocol=pickle.HIGHEST_PROTOCOL)
 
 
 def _is_word_character(character: str) -> bool:
+    """Return whether a character is alphanumeric or a Unicode combining mark."""
     return character.isalnum() or unicodedata.category(character).startswith("M")
 
 
 def _normalise_form(form: str) -> str:
+    """Return an NFC-normalized, case-folded form with spaces after hyphens removed."""
     return unicodedata.normalize("NFC", re.sub(r"-[ \t]*", "-", form)).casefold()
 
 
 def _reflow(paragraph: str) -> str:
+    """Collapse all whitespace in a paragraph to single spaces."""
     return " ".join(paragraph.split())
 
 
@@ -84,6 +96,11 @@ _CONJUNCTIONS = frozenset(
 
 
 def _candidates(text: str) -> Iterator[tuple[int, int, str]]:
+    """Yield spans and text for hyphenated word-break candidates.
+
+    Each tuple contains the start offset, exclusive end offset, and original form.
+    Candidates may have spaces or tabs after the hyphen; conjunctions are excluded.
+    """
     position = 0
     while position < len(text):
         if not _is_word_character(text[position]):
@@ -107,6 +124,7 @@ def _candidates(text: str) -> Iterator[tuple[int, int, str]]:
 
 
 def find_dashed_words(text: str) -> list[str]:
+    """Find dashed forms in text after normalizing line endings and reflowing paragraphs."""
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     words: list[str] = []
     for paragraph in _PARAGRAPH_BREAK.split(text):
@@ -116,6 +134,11 @@ def find_dashed_words(text: str) -> list[str]:
 
 
 def _is_obvious_compound(form: str) -> bool:
+    """Return whether a form matches a compound pattern that should retain its hyphen.
+
+    Recognized patterns include an uppercase prefix and lowercase word, two title-cased
+    parts, a decimal prefix, or the prefix ``icke``.
+    """
     left, right = form.split("-", maxsplit=1)
     return (
         (left.isalpha() and left.isupper() and right.isalpha() and right.islower())
@@ -126,6 +149,7 @@ def _is_obvious_compound(form: str) -> bool:
 
 
 def _load_string_set(path: Path) -> set[str]:
+    """Load non-empty lines from a gzipped text file, or return an empty set if it is missing."""
     if not path.exists():
         return set()
     with gzip.open(path, "rt", encoding="utf-8") as file:
@@ -133,6 +157,11 @@ def _load_string_set(path: Path) -> set[str]:
 
 
 def _load_integer_mapping(path: Path) -> dict[str, int]:
+    """Load a pickled string-to-integer mapping.
+
+    Raises:
+        ValueError: If the pickled value is not a mapping of strings to integers.
+    """
     with path.open("rb") as file:
         value: object = pickle.load(file)
     if not isinstance(value, Mapping) or any(not isinstance(key, str) or type(count) is not int for key, count in value.items()):
@@ -141,12 +170,26 @@ def _load_integer_mapping(path: Path) -> dict[str, int]:
 
 
 class SwedishDehyphenator:
+    """Resolve Swedish word-break hyphens using a whitelist and optional word frequencies."""
+
     def __init__(
         self,
         data_folder: str = ".",
         word_frequencies: Mapping[str, int] | str | None = None,
         paragraph_merge_strategy: ParagraphMergeStrategy = ParagraphMergeStrategy.DoNotMerge,
     ) -> None:
+        """Load dehyphenation data and initialize the report and frequency tables.
+
+        Args:
+            data_folder: Directory containing the whitelist and unresolved-form data.
+            word_frequencies: A frequency mapping, a pickle path, or ``None`` to load the
+                default frequency file from ``data_folder`` when it exists.
+            paragraph_merge_strategy: Rule for joining paragraphs in the output.
+
+        Raises:
+            TypeError: If ``paragraph_merge_strategy`` is not a ``ParagraphMergeStrategy``.
+            ValueError: If a frequency mapping contains invalid keys or counts.
+        """
         if not isinstance(paragraph_merge_strategy, ParagraphMergeStrategy):
             raise TypeError("Invalid paragraph merge strategy")
         self.data_folder = data_folder or "."
@@ -177,9 +220,15 @@ class SwedishDehyphenator:
             self.word_frequencies[key] = self.word_frequencies.get(key, 0) + count
 
     def is_whitelisted(self, word: str) -> bool:
+        """Return whether a normalized form is in the whitelist."""
         return _normalise_form(word) in self.whitelist
 
     def add_to_whitelist(self, word: str, reason_code: WhitelistReason = WhitelistReason.Undefined) -> str:
+        """Add a form to the whitelist and remove matching unresolved forms.
+
+        The original spelling is returned. The reason code is stored with that spelling
+        in the whitelist log.
+        """
         key = _normalise_form(word)
         self.whitelist.add(key)
         self.whitelist_log[word] = int(reason_code)
@@ -190,11 +239,18 @@ class SwedishDehyphenator:
         return word
 
     def _remove_unresolved(self, key: str) -> None:
+        """Remove unresolved forms whose normalized spelling matches ``key``."""
         if key in self._unresolved_keys:
             self.unresolved.difference_update({item for item in self.unresolved if _normalise_form(item) == key})
             self._unresolved_keys.remove(key)
 
     def _resolve(self, form: str) -> str:
+        """Choose whether to join or retain a candidate's hyphen.
+
+        The whitelist and obvious-compound rules take precedence over word frequencies.
+        Forms with no decisive rule are recorded as unresolved and returned unchanged.
+        The report, whitelist, and unresolved-form set are updated as decisions are made.
+        """
         self.report.detected += 1
         compact = re.sub(r"-[ \t]*", "-", form)
         key = _normalise_form(compact)
@@ -234,6 +290,7 @@ class SwedishDehyphenator:
         return selected
 
     def _dehyphen_paragraph(self, paragraph: str) -> str:
+        """Reflow one paragraph and resolve each dashed word-break candidate."""
         paragraph = _reflow(paragraph)
         output: list[str] = []
         previous_end = 0
@@ -245,6 +302,11 @@ class SwedishDehyphenator:
         return "".join(output)
 
     def dehyphen_text(self, text: str) -> str:
+        """Dehyphenate text and apply the configured paragraph merge strategy.
+
+        Line endings are normalized before processing. Paragraph separators are kept
+        unless the selected strategy merges them into spaces.
+        """
         text = text.replace("\r\n", "\n").replace("\r", "\n")
         pieces = _PARAGRAPH_BREAK.split(text)
         paragraphs = [self._dehyphen_paragraph(paragraph) for paragraph in pieces]
@@ -269,6 +331,7 @@ class SwedishDehyphenator:
         return "".join(result)
 
     def flush(self) -> None:
+        """Write the whitelist, unresolved forms, and whitelist log to ``data_folder``."""
         data_path = Path(self.data_folder)
         data_path.mkdir(parents=True, exist_ok=True)
         for filename, values in (
