@@ -63,7 +63,7 @@ Those topics belong in development documentation, operations documentation, test
 - Every section should answer a real design question related to structure, boundaries, flows, constraints, responsibilities, or technical tradeoffs.
 - If a section does not improve understanding of the system's design, shorten it or remove it.
 - When part of the design is intentionally not finalized yet, keep the section present and mark it clearly as `TBD` instead of inventing structure or rationale.
-- Do not duplicate the full CLI option reference; point readers to the README or `retriever --help`.
+- Do not duplicate the full CLI option reference; point readers to the README or the scripts' `--help` output.
 
 ## Concision and size expectations
 
@@ -88,7 +88,8 @@ Those topics belong in development documentation, operations documentation, test
 
 ## Sources to trust
 
-- `src/retriever/`
+- `src/`
+- `scripts/`
 - `tests/`
 - `pyproject.toml`
 - `README.md`

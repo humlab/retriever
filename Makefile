@@ -27,4 +27,11 @@ create_corpus:
 annotate:
 	@uv run python scripts/annotate_corpus.py data/processed
 
-.PHONY: clean coverage format ruff test typing create_corpus annotate
+# Generates .claude/rules/ from .github/instructions/ (applyTo becomes paths). Edit the sources, never the generated files.
+claude-rules:
+	@python3 scripts/dev/sync_claude_rules.py
+
+check-claude-rules:
+	@python3 scripts/dev/sync_claude_rules.py --check
+
+.PHONY: clean coverage format ruff test typing create_corpus annotate claude-rules check-claude-rules

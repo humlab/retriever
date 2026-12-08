@@ -92,7 +92,8 @@ Those topics belong in operations documentation, design/architecture documentati
 - `uv.lock`
 - `.python-version`
 - `Makefile`
-- `src/retriever/`
+- `src/`
+- `scripts/`
 - `tests/`
 
 Verify development claims against current scripts, config, tool definitions, and repository structure before documenting them.

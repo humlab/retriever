@@ -18,11 +18,11 @@ Keep local setup in developer documentation, runtime operations in operations do
 - Tests are under `tests/` and use pytest.
 - `make test` runs the full suite; a focused run can use `uv run pytest tests/<test-file>`.
 - Use `tmp_path` for test exports and generated outputs. `tests/conftest.py` provides a `caplog` fixture that captures Loguru messages.
-- `pyproject.toml` configures pytest dependencies, Ruff, and strict mypy. `Makefile` defines test, typing, formatting, and coverage targets.
+- `pyproject.toml` configures pytest (with `src` and `scripts` on the path), Ruff, and strict mypy. `Makefile` defines test, typing, formatting, and coverage targets.
 - Describe only validation commands verified against the current `Makefile` and project configuration.
 
 ## Sources
 
-Use `tests/`, `tests/conftest.py`, `pyproject.toml`, `Makefile`, `README.md`, and `src/retriever/` as the current sources of truth. Check for workflow configuration before documenting CI behavior.
+Use `tests/`, `tests/conftest.py`, `pyproject.toml`, `Makefile`, `README.md`, `src/`, and `scripts/` as the current sources of truth. Check for workflow configuration before documenting CI behavior.
 
 Keep the guide concise and proportionate to the current suite. If a testing policy is not established, say so instead of inventing one.

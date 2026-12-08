@@ -12,7 +12,7 @@ Publish the requested local changes for review. A request to create a pull reque
 1. Inspect `git status --short` and the relevant diffs. Identify only the files that belong to this change; preserve unrelated work.
 2. Verify the repository with `gh repo view`, then determine the base branch from repository guidance or its default branch. Do not assume a custom branch or promotion flow.
 3. If the current branch is the base branch, create a focused topic branch. Do not overwrite or discard existing work.
-4. Run the smallest relevant checks. For Retriever these may include `make test`, `make typing`, `uv run ruff check src tests`, or `uv run ruff format --check src tests`. Report only checks actually run.
+4. Run the smallest relevant checks. For Retriever these may include `make test`, `make typing`, `uv run ruff check src scripts tests`, or `uv run ruff format --check src scripts tests`. Report only checks actually run.
 5. Stage only the files for this change, create a focused commit, push the branch, and open the pull request with `gh pr create`. Use the repository's documented commit and PR conventions if present.
 6. Do not merge the pull request. Report its URL, the branch and commit, and the validation results.
 

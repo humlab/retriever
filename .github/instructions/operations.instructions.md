@@ -89,9 +89,10 @@ Those topics belong in developer-facing documentation, design/architecture docum
 - `uv.lock`
 - `README.md`
 - `Makefile`
-- `src/retriever/`
+- `src/`
+- `scripts/`
 - `.github/workflows/` when present
 
-Retriever is currently a local command-line package. Do not invent deployed environments, CI/CD flows, monitoring, backups, or rollback procedures. If no supported operational procedure exists for the topic, say so rather than filling in a runbook with assumptions.
+Retriever is currently a set of local command-line scripts. Do not invent deployed environments, CI/CD flows, monitoring, backups, or rollback procedures. If no supported operational procedure exists for the topic, say so rather than filling in a runbook with assumptions.
 
 Verify operational claims against current workflow files, scripts, and runtime configuration before documenting them.

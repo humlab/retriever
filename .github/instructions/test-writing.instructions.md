@@ -17,7 +17,8 @@ The test suite is under `tests/`. Use `make test` for the full suite and `uv run
 
 ## Placement and style
 
-- Add tests for behavior changes and regressions in the test module that covers the affected behavior; the current main module tests are in `tests/create_corpus_test.py`.
-- Use pytest's supported `test_*.py` or `*_test.py` naming patterns.
+- Add tests for behavior changes and regressions in the test module that covers the affected behavior. Test modules are named after the module or script they cover, for example `tests/vrt_test.py` for `src/vrt.py` and `tests/prepare_retriever_corpus_test.py` for `scripts/prepare_retriever_corpus.py`.
+- Name new test modules `<module>_test.py`, as the existing tests do.
+- Tests that need the optional `annotate` extra (Stanza, torch, nltk) or downloaded models must skip cleanly when these are missing; use `pytest.importorskip` at module level, as `tests/tokenization_test.py` does.
 - Test boundary and malformed-input cases when they affect parsing or output. Assert the relevant exception or warning rather than allowing failures to be swallowed.
 - Keep tests isolated. Do not rely on real Retriever exports, the current working directory, timestamps, or prior test output.

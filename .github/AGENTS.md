@@ -4,6 +4,8 @@ Shared Retriever-specific guidance is in [`copilot-instructions.md`](copilot-ins
 
 Reusable task workflows are in `.agents/skills/`; use them only when their stated purpose matches the request.
 
+The instruction files below are the only source. `.claude/rules/` holds copies generated for Claude Code by `make claude-rules`; edit the source here and regenerate, never the copies. `.claude/skills` is a symlink to `.agents/skills/`.
+
 ## Instruction file index
 
 Read the matching file before working in its area.
@@ -13,9 +15,9 @@ Read the matching file before working in its area.
 | File | When to read it |
 |---|---|
 | `instructions/coding-practices.instructions.md` | Any code change |
-| `instructions/python.instructions.md` | Editing Python under `src/` |
+| `instructions/python.instructions.md` | Editing Python under `src/` or `scripts/` |
 | `instructions/test-writing.instructions.md` | Writing or changing tests under `tests/` |
-| `instructions/tooling.instructions.md` | Editing `Makefile`, `pyproject.toml`, `uv.lock`, or GitHub workflows |
+| `instructions/tooling.instructions.md` | Editing `Makefile`, `pyproject.toml`, `uv.lock`, GitHub workflows, or AI assistant instructions |
 
 ### Documentation
 

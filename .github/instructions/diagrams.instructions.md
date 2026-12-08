@@ -38,4 +38,6 @@ flowchart LR
     exports[".txt exports"] --> parse["Parse table of contents"]
     parse --> corpus["Build article corpus"]
     corpus --> outputs["Write article files and indexes"]
+    outputs --> annotate["Dehyphenate, tokenize, tag"]
+    annotate --> vrt["Write VRT files and vrt_index.csv"]
   

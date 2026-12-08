@@ -12,8 +12,8 @@ applyTo: "README.md"
 
 ## Content
 
-- Verify Python support, dependency setup, CLI options, defaults, and output paths against `pyproject.toml`, `src/retriever/`, and the current tests.
-- Keep examples runnable from a clean checkout and consistent with the installed `retriever` command.
+- Verify Python support, dependency setup, CLI options, defaults, and output paths against `pyproject.toml`, `scripts/`, `src/`, and the current tests.
+- Keep examples runnable from a clean checkout with `uv run python scripts/<name>.py`. Say when a command needs the optional `annotate` extra.
 - Avoid describing API, service, deployment, or operational features that are not part of this CLI project.
 - Keep development commands aligned with `Makefile` and the test configuration.
 
