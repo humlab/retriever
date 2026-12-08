@@ -23,7 +23,7 @@ The modules are not a package. `src/` holds the library modules and `scripts/` h
 | `scripts/prepare_retriever_corpus.py` | Turns Retriever exports into article files and `document_index.csv` |
 | `scripts/annotate_corpus.py` | The command line for the annotation pipeline |
 | `src/pipeline.py` | Reads a corpus, dehyphenates, tokenizes and tags it, and writes one VRT file per document |
-| `src/dehyphenation.py` | Swedish dehyphenation, extracted from `pyriksprot` |
+| `src/dehyphenation.py` | Swedish dehyphenation based on the published parliamentary corpus method |
 | `src/tokenization.py` | Swedish sentence splitting and tokenization, with the models in `src/resources/` |
 | `src/tagging.py` | Stanza lemma and part-of-speech tagging |
 | `src/vrt.py` | Plain VRT serialization |
@@ -63,7 +63,7 @@ The source is either a run folder or the zip `--zip-output` writes. Each run wri
 
 - Each document is dehyphenated, split into sentences, tokenized, tagged, and written as plain VRT: one token per line with the tab-separated columns `word`, `lemma`, `pos` and `xpos`. The files carry no structural elements and no document attributes, so a document's metadata lives in `document_index.csv` and `vrt_index.csv`.
 - `vrt_index.csv` also repeats the documents' `source`, `date`, `year`, `media` and `url`, so a VRT file can be tied back to its metadata without reading the corpus index.
-- Dehyphenation reads `word-frequencies.pkl` from `data/dehyphen/`, or the file given with `--word-frequencies`, and keeps its whitelist and unresolved forms there between runs. Without a frequency file it decides by rules and the whitelist.
+- Dehyphenation reads `word-frequencies.pkl` from `data/dehyphen/`, or the file given with `--word-frequencies`, and keeps its whitelist and unresolved forms there between runs. Forms not resolved by rules, the whitelist, or unequal frequencies remain unresolved for review. To make a decision, add the joined or hyphenated word, one per line, to `dehyphen_whitelist.txt.gz`.
 - `--no-dehyphen` annotates the raw text.
 - `--stanza-datadir` falls back to `STANZA_DATADIR`.
 - Steps of the run are reported with `-v` and `-vv`, as for the corpus builder.
