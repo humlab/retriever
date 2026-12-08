@@ -76,14 +76,16 @@ def test_main_writes_a_run_folder_with_vrt_index_and_log(corpus_folder: Path, tm
     run = next((tmp_path / "vrt").iterdir())
     assert (run / "one.vrt").is_file()
     assert (run / "vrt_index.csv").is_file()
-    assert "Run summary: 1 documents, 3 tokens" in (run / "run.log").read_text(encoding="utf-8")
+    log = (run / "run.log").read_text(encoding="utf-8")
+    assert "1 dashed forms: 0 resolved, 1 left dashed" in log
+    assert "Run summary: 1 documents, 4 tokens" in log
 
 
 def test_main_dehyphenates_by_default_and_can_be_turned_off(corpus_folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(annotate_corpus, "StanzaTagger", lambda **_: FakeTagger())
     frequencies = tmp_path / "word-frequencies.pkl"
 
-    store_dict({"regeringen": 10}, str(frequencies))
+    store_dict({"regeringens": 10}, str(frequencies))
 
     annotate_corpus.main(
         source=str(corpus_folder),

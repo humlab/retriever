@@ -51,6 +51,35 @@ def test_dehyphen_leaves_a_word_it_cannot_decide(dehyphenator: SwedishDehyphenat
     assert "hus- båten" in dehyphenator.unresolved
 
 
+@pytest.mark.parametrize("frequencies", [{}, {"nyhetstext": 5, "nyhets-text": 5}])
+def test_missing_or_tied_frequencies_leave_a_form_for_review(tmp_path: Path, frequencies: dict[str, int]) -> None:
+    dehyphenator = SwedishDehyphenator(data_folder=str(tmp_path), word_frequencies=frequencies)
+
+    assert dehyphenator.dehyphen_text("Nyhets-\ntext") == "Nyhets- text"
+    assert dehyphenator.unresolved == {"Nyhets- text"}
+    assert (dehyphenator.report.detected, dehyphenator.report.resolved, dehyphenator.report.left_dashed) == (1, 0, 1)
+
+
+def test_existing_hyphenated_words_are_not_candidates(tmp_path: Path) -> None:
+    dehyphenator = SwedishDehyphenator(data_folder=str(tmp_path), word_frequencies={"nordväst": 10})
+
+    assert dehyphenator.dehyphen_text("Det är nord-väst.") == "Det är nord-väst."
+    assert dehyphenator.report.detected == 0
+
+
+def test_repeated_candidates_are_counted_per_occurrence(tmp_path: Path) -> None:
+    dehyphenator = SwedishDehyphenator(data_folder=str(tmp_path), word_frequencies={"välfärd": 10})
+
+    assert dehyphenator.dehyphen_text("väl-\nfärd och väl-\nfärd") == "välfärd och välfärd"
+    assert (dehyphenator.report.detected, dehyphenator.report.resolved, dehyphenator.report.left_dashed) == (2, 2, 0)
+
+
+def test_frequencies_can_favour_the_hyphenated_form(tmp_path: Path) -> None:
+    dehyphenator = SwedishDehyphenator(data_folder=str(tmp_path), word_frequencies={"väl-färd": 10, "välfärd": 2})
+
+    assert dehyphenator.dehyphen_text("väl-\nfärd") == "väl-färd"
+
+
 def test_report_counts_what_was_detected_and_decided(dehyphenator: SwedishDehyphenator) -> None:
     text = "Regering-\nens beslut och hus-\nbåten"
     dehyphenator.dehyphen_text(text)
@@ -89,16 +118,29 @@ def test_without_word_frequencies_the_rules_and_the_whitelist_still_work(tmp_pat
     assert dehyphenator.dehyphen_text("EU-\nprojektet") == "EU-projektet"
 
 
-def test_the_whitelist_survives_a_new_instance(tmp_path: Path) -> None:
+@pytest.mark.parametrize("reviewed", ["husbåten", "hus-båten"])
+def test_the_whitelist_survives_a_new_instance(tmp_path: Path, reviewed: str) -> None:
     first = SwedishDehyphenator(data_folder=str(tmp_path), word_frequencies={})
     first.dehyphen_text("hus-\nbåten")
-    first.add_to_whitelist("husbåten")
     first.flush()
 
     second = SwedishDehyphenator(data_folder=str(tmp_path), word_frequencies={})
+    assert second.unresolved == {"hus- båten"}
+    second.add_to_whitelist(reviewed)
+    assert not second.unresolved
+    second.flush()
 
-    assert second.is_whitelisted("husbåten")
-    assert second.dehyphen_text("hus-\nbåten") == "husbåten"
+    third = SwedishDehyphenator(data_folder=str(tmp_path), word_frequencies={})
+    assert not third.unresolved
+    assert third.is_whitelisted(reviewed)
+    assert third.dehyphen_text("hus-\nbåten") == reviewed
+
+
+def test_direct_whitelist_edits_are_used(tmp_path: Path) -> None:
+    dehyphenator = SwedishDehyphenator(data_folder=str(tmp_path), word_frequencies={})
+    dehyphenator.whitelist.add("nyhetstext")
+
+    assert dehyphenator.dehyphen_text("Nyhets-\ntext") == "Nyhetstext"
 
 
 def test_merge_paragraph_strategies(tmp_path: Path) -> None:

@@ -142,7 +142,7 @@ def test_pipeline_annotates_a_document_into_sentences() -> None:
 
 
 def test_pipeline_dehyphenates_before_tokenizing(tmp_path: Path) -> None:
-    dehyphenator = SwedishDehyphenator(data_folder=str(tmp_path), word_frequencies={"regeringen": 10})
+    dehyphenator = SwedishDehyphenator(data_folder=str(tmp_path), word_frequencies={"regeringens": 10})
     pipeline = annotate.AnnotationPipeline(tagger=FakeTagger(), dehyphenator=dehyphenator)
 
     tagged = pipeline.annotate(annotate.parse_document("one.txt", DOCUMENT_ONE))
