@@ -5,7 +5,7 @@ from typing import Any
 import pandas as pd
 import pytest
 
-import annotate_corpus as annotate
+import pipeline as annotate
 from dehyphenation import SwedishDehyphenator
 from vrt import POSITIONAL_ATTRIBUTES, Sentence, Token, to_vrt
 

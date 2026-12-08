@@ -21,7 +21,8 @@ The modules are not a package. `src/` holds the library modules and `scripts/` h
 | Path | Contents |
 |---|---|
 | `scripts/prepare_retriever_corpus.py` | Turns Retriever exports into article files and `document_index.csv` |
-| `scripts/annotate_corpus.py` | The annotation pipeline and its command line |
+| `scripts/annotate_corpus.py` | The command line for the annotation pipeline |
+| `src/pipeline.py` | Reads a corpus, dehyphenates, tokenizes and tags it, and writes one VRT file per document |
 | `src/dehyphenation.py` | Swedish dehyphenation, extracted from `pyriksprot` |
 | `src/tokenization.py` | Swedish sentence splitting and tokenization, with the models in `src/resources/` |
 | `src/tagging.py` | Stanza lemma and part-of-speech tagging |

@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-import annotate_corpus as annotate
+import annotate_corpus
 from dehyphenation import store_dict
 from tagging import resolve_stanza_datadir
 from vrt import Sentence, Token
@@ -64,9 +64,9 @@ def fixture_corpus_folder(tmp_path: Path) -> Path:
 
 
 def test_main_writes_a_run_folder_with_vrt_index_and_log(corpus_folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(annotate, "StanzaTagger", lambda **_: FakeTagger())
+    monkeypatch.setattr(annotate_corpus, "StanzaTagger", lambda **_: FakeTagger())
 
-    annotate.main(
+    annotate_corpus.main(
         source=str(corpus_folder),
         output_folder=str(tmp_path / "vrt"),
         dehyphen_folder=str(tmp_path / "dehyphen"),
@@ -80,19 +80,19 @@ def test_main_writes_a_run_folder_with_vrt_index_and_log(corpus_folder: Path, tm
 
 
 def test_main_dehyphenates_by_default_and_can_be_turned_off(corpus_folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(annotate, "StanzaTagger", lambda **_: FakeTagger())
+    monkeypatch.setattr(annotate_corpus, "StanzaTagger", lambda **_: FakeTagger())
     frequencies = tmp_path / "word-frequencies.pkl"
 
     store_dict({"regeringen": 10}, str(frequencies))
 
-    annotate.main(
+    annotate_corpus.main(
         source=str(corpus_folder),
         output_folder=str(tmp_path / "with"),
         dehyphen_folder=str(tmp_path / "dehyphen"),
         word_frequencies=str(frequencies),
         verbose=1,
     )
-    annotate.main(
+    annotate_corpus.main(
         source=str(corpus_folder),
         output_folder=str(tmp_path / "without"),
         dehyphen=False,
@@ -107,9 +107,9 @@ def test_main_dehyphenates_by_default_and_can_be_turned_off(corpus_folder: Path,
 
 
 def test_main_keeps_the_whitelist_between_runs(corpus_folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(annotate, "StanzaTagger", lambda **_: FakeTagger())
+    monkeypatch.setattr(annotate_corpus, "StanzaTagger", lambda **_: FakeTagger())
 
-    annotate.main(
+    annotate_corpus.main(
         source=str(corpus_folder),
         output_folder=str(tmp_path / "vrt"),
         dehyphen_folder=str(tmp_path / "dehyphen"),
