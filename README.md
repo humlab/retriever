@@ -56,7 +56,9 @@ The annotation pipeline turns a text corpus into a dehyphenated, part-of-speech 
 
 ```sh
 uv sync --extra annotate
-uv run python scripts/annotate_corpus.py data/processed/<run timestamp> --stanza-datadir /data/sparv/models/stanza
+uv run python scripts/annotate_corpus.py data/processed/<run timestamp> \
+    --document-index data/logs/<run timestamp>/document_index.csv \
+    --stanza-datadir /data/sparv/models/stanza
 ```
 
 The tagger loads only local files and never contacts the Stanza server. The model folder must contain these files, and the run stops before it processes any document if one is missing:
@@ -69,14 +71,15 @@ The tagger loads only local files and never contacts the Stanza server. The mode
 
 The models and `word-frequencies.pkl` are not distributed with Retriever. `models/` and `data/` are ignored by git, and no model or frequency file is committed or packaged. [docs/annotation_resources.md](docs/annotation_resources.md) records the size, checksum and origin of the files used so far, and how the tagging compares with `pyriksprot_tagger`.
 
-The source is either a run folder or the zip `--zip-output` writes. Each run writes one `.vrt` file per document, `vrt_index.csv`, and `run.log` to `data/vrt/<run timestamp>/`.
+The source is either a run folder or the zip `--zip-output` writes. Every run needs the corpus builder's `document_index.csv`. A zip run finds it inside the zip. A folder run has its index in `data/logs/<run timestamp>/`, so pass it with `--document-index`. The run stops before it loads the models if the index is missing, lacks one of `document_id`, `filename`, `source`, `date`, `year` or `media`, or repeats a `document_id` or `filename`. Each run writes one `.vrt` file per document, `vrt_index.csv`, and `run.log` to `data/vrt/<run timestamp>/`.
 
 - Each document is dehyphenated, split into sentences, tokenized, tagged, and written as plain VRT: one token per line with the tab-separated columns `word`, `lemma`, `pos` and `xpos`. `pos` is the tag the Stanza model returns, in the SUC style (for example `NN`, `VB`, `MAD`), and `xpos` is its morphosyntactic form (for example `NN.UTR.SIN.IND.NOM`). The files carry no structural elements and no document attributes, so a document's metadata lives in `document_index.csv` and `vrt_index.csv`.
-- `vrt_index.csv` also repeats the documents' `source`, `date`, `year`, `media` and `url`, so a VRT file can be tied back to its metadata without reading the corpus index.
+- The index rows, in `document_id` order, decide which files are annotated, and `--limit N` takes the first N rows. A file with no row is listed in `run.log` and not annotated. A row is skipped, and logged with its `document_id` and `filename`, when its article file is missing, its body is empty, a token field is empty or holds a tab or line break (`rejected token`), or tagging fails. The other documents are still written. The run exits with an error when any row is skipped, and `run.log` holds a `Reconciliation:` line that adds the selected rows up as VRT files plus each kind of skip.
+- `vrt_index.csv` has one row per VRT file: `document_id`, `document_name`, `filename`, `title`, `source`, `date`, `year`, `media`, `url`, `vrt_file`, `num_sentences` and `num_tokens`, then the tagger (`tagger`, `stanza_datadir`, `stanza_version`) and, for the lemma, POS and pretrained models, the model path and its `sha256`, then `dehyphen` (`True` or `False`).
 - Dehyphenation reads `word-frequencies.pkl` from `data/dehyphen/`, or the file given with `--word-frequencies`, and keeps its whitelist and unresolved forms there between runs. Forms not resolved by rules, the whitelist, or unequal frequencies remain unresolved for review. To make a decision, add the joined or hyphenated word, one per line, to `dehyphen_whitelist.txt.gz`.
 - `--no-dehyphen` annotates the raw text.
 - `--stanza-datadir` falls back to `STANZA_DATADIR`.
-- Steps of the run are reported with `-v` and `-vv`, as for the corpus builder.
+- `run.log` keeps these lines without `-v`: the reconciliation and skips, `Fallback tags:` (how many lemma, POS and XPOS values the tagger had to fill in), `Token span differences:` (documents whose tokens do not match their text, by name), and the dehyphenation counts. More steps are reported on the console and in `run.log` with `-v` and `-vv`, as for the corpus builder.
 
 ## Development
 

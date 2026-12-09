@@ -132,7 +132,7 @@ Reconcile every run against the selected index rows and report what happened to 
 
 **Readiness**
 
-Ready for a task plan.
+Implemented on 2026-12-09; evidence is in [the Phase 2 task plan](POS_TAGGED_VRT_CORPUS_PHASE_2_TASK_PLAN.md).
 
 ### Phase 3: Structured VRT
 

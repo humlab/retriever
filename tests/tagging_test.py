@@ -1,5 +1,6 @@
 import sys
 import types
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -50,7 +51,7 @@ class _Pipeline:
 
 @pytest.fixture(name="fake_stanza")
 def fixture_fake_stanza(monkeypatch: pytest.MonkeyPatch) -> type[_Pipeline]:
-    monkeypatch.setitem(sys.modules, "stanza", types.SimpleNamespace(Pipeline=_Pipeline))
+    monkeypatch.setitem(sys.modules, "stanza", types.SimpleNamespace(Pipeline=_Pipeline, __version__="0.0-test"))
     return _Pipeline
 
 
@@ -83,13 +84,35 @@ def test_tag_sentence_maps_the_stanza_words_to_tokens(models: Path, fake_stanza:
         Token(word="är", lemma="vara", pos="VB", xpos="VB.PRS.AKT"),
         Token(word="god", lemma="god", pos="JJ", xpos="JJ.POS"),
     ]
+    assert tagger.fallbacks == Counter()
 
 
 def test_tag_sentence_falls_back_when_stanza_gives_no_lemma_or_tag(models: Path, fake_stanza: type[_Pipeline]) -> None:
     fake_stanza.words = [_Word(None, None, None)]
     tagger = StanzaTagger(stanza_datadir=str(models))
 
-    assert tagger.tag_sentence(["Ord"]) == type(tagger.tag_sentence(["Ord"]))(tokens=[Token("Ord", "ord", "X", "X")])
+    sentence = tagger.tag_sentence(["Ord"])
+
+    assert sentence.tokens == [Token("Ord", "ord", "X", "X")]
+    assert tagger.fallbacks == Counter(lemma=1, pos=1, xpos=1)
+
+
+def test_identity_names_the_models_and_their_hashes(models: Path, fake_stanza: type[_Pipeline]) -> None:
+    tagger = StanzaTagger(stanza_datadir=str(models))
+
+    empty_hash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    assert tagger.identity == {
+        "tagger": "stanza",
+        "stanza_datadir": str(models),
+        "stanza_version": "0.0-test",
+        "lemma_model": "lem/sv_suc_lemmatizer.pt",
+        "lemma_model_sha256": empty_hash,
+        "pos_model": "pos/full_sv_talbanken_tagger.pt",
+        "pos_model_sha256": empty_hash,
+        "pretrain_pos_model": "pos/full_sv_talbanken.pretrain.pt",
+        "pretrain_pos_model_sha256": empty_hash,
+    }
+    assert list(tagger.identity)[:3] == ["tagger", "stanza_datadir", "stanza_version"]
 
 
 def test_tag_sentence_keeps_the_tokenizer_form_and_refuses_a_mismatch(models: Path, fake_stanza: type[_Pipeline]) -> None:

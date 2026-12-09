@@ -61,6 +61,10 @@ class TaggedText:
         return sum(len(sentence.tokens) for sentence in self.sentences)
 
 
+class InvalidTokenError(ValueError):
+    """A token field that cannot be written as part of one VRT line."""
+
+
 def validate_token(token: Token) -> None:
     """Raise when a token cannot be written as one VRT line.
 
@@ -68,13 +72,13 @@ def validate_token(token: Token) -> None:
         token (Token): The token to check.
 
     Raises:
-        ValueError: If a field is empty or holds a tab or a line break, which would break the line format.
+        InvalidTokenError: If a field is empty or holds a tab or a line break, which would break the line format.
     """
     for name, value in zip(POSITIONAL_ATTRIBUTES, token.fields()):
         if not value:
-            raise ValueError(f"empty {name} in token {token.word!r}")
+            raise InvalidTokenError(f"empty {name} in token {token.word!r}")
         if any(bad in value for bad in FORBIDDEN_IN_TOKEN):
-            raise ValueError(f"{name} holds a tab or a line break in token {token.word!r}: {value!r}")
+            raise InvalidTokenError(f"{name} holds a tab or a line break in token {token.word!r}: {value!r}")
 
 
 def to_vrt(text: TaggedText) -> str:
@@ -87,7 +91,7 @@ def to_vrt(text: TaggedText) -> str:
         str: One tab-separated line per token, ending with a newline. Sentence ends are not marked.
 
     Raises:
-        ValueError: If a token field would break the line format.
+        InvalidTokenError: If a token field would break the line format.
     """
     lines: list[str] = []
     for token in text.tokens():

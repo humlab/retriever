@@ -33,16 +33,20 @@ class WhitelistReason(IntEnum):
 
 @dataclass
 class DehyphenationReport:
-    """Count dashed forms found, resolved, and left unchanged."""
+    """Count dashed forms found, resolved, left unchanged, and added to the whitelist."""
 
     detected: int = 0
     resolved: int = 0
     left_dashed: int = 0
+    whitelist_added: int = 0
 
     @property
     def summary(self) -> str:
         """Return the report counts as a short summary."""
-        return f"{self.detected} dashed forms: {self.resolved} resolved, {self.left_dashed} left dashed"
+        return (
+            f"{self.detected} dashed forms: {self.resolved} resolved, {self.left_dashed} left dashed, "
+            f"{self.whitelist_added} added to the whitelist"
+        )
 
     def __str__(self) -> str:
         """Return the report summary."""
@@ -283,6 +287,7 @@ class SwedishDehyphenator:
         selected_key = _normalise_form(selected)
         if selected_key not in self.whitelist:
             self.whitelist.add(selected_key)
+            self.report.whitelist_added += 1
             reason = (
                 WhitelistReason.HyphenatedCompound if decision == "dashed" and _is_obvious_compound(compact) else WhitelistReason.Frequency
             )

@@ -1,13 +1,16 @@
 """Turn a corpus of text files into a part-of-speech tagged VRT corpus.
 
 Each document file is dehyphenated, split into sentences and tokens, tagged with Stanza, and written as
-one VRT file. The corpus is either a folder of `.txt` files or a zip holding them, and metadata is read
-from the `document_index.csv` the corpus builder writes when it is there.
+one VRT file. The corpus is either a folder of `.txt` files or a zip holding them. Every run needs the
+`document_index.csv` the corpus builder writes: its rows, in `document_id` order, decide which files are annotated.
 
 This module holds the work; `scripts/annotate_corpus.py` is the command line in front of it.
 """
 
+import re
 import zipfile
+from collections.abc import Callable
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator
@@ -17,11 +20,12 @@ from loguru import logger
 
 from dehyphenation import SwedishDehyphenator
 from tagging import Tagger
-from tokenization import SegmenterRepository
-from vrt import TaggedText, write_vrt
+from tokenization import SegmenterRepository, Span
+from vrt import InvalidTokenError, TaggedText, write_vrt
 
 VRT_INDEX_NAME = "vrt_index.csv"
-DOCUMENT_INDEX_NAME = "document_index.csv"  # written by the corpus builder, read as the source of metadata
+DOCUMENT_INDEX_NAME = "document_index.csv"  # written by the corpus builder; every run needs it
+REQUIRED_INDEX_COLUMNS: tuple[str, ...] = ("document_id", "filename", "source", "date", "year", "media")
 
 # Corpus metadata carried into `vrt_index.csv`, since the VRT files hold no document attributes.
 METADATA_FIELDS: tuple[str, ...] = ("source", "date", "year", "media", "url")
@@ -35,69 +39,111 @@ class Document:
         document_name (str): The document's name in the corpus, without the `.txt` extension.
         title (str): The title line of the document file.
         body (str): Everything below the blank line after the title.
-        metadata (dict[str, str]): The matching row of `document_index.csv`, when the corpus has one.
+        metadata (dict[str, str]): The matching row of `document_index.csv`, with empty fields dropped.
+        document_id (int): The `document_id` of the index row, or -1 when the document has none.
+        filename (str): The `filename` of the index row, or an empty string when the document has none.
     """
 
     document_name: str
     title: str
     body: str
     metadata: dict[str, str] = field(default_factory=dict)
+    document_id: int = -1
+    filename: str = ""
 
     def index_fields(self) -> dict[str, str]:
         """Return the corpus metadata the index keeps for this document.
 
         Returns:
-            dict[str, str]: One entry per name in `METADATA_FIELDS`, empty when the corpus does not have it.
+            dict[str, str]: One entry per name in `METADATA_FIELDS`, empty when the index row has no value.
         """
         return {name: self.metadata.get(name, "") for name in METADATA_FIELDS}
 
 
-def _read_index(source: Path) -> dict[str, dict[str, str]]:
-    """Read `document_index.csv` from the corpus, when present.
+def _read_index_frame(handle: Any) -> pd.DataFrame:
+    """Read a corpus builder index as text columns, with empty fields kept as empty strings."""
+    return pd.read_csv(handle, sep=";", dtype=str, keep_default_na=False, encoding="utf-8-sig")
+
+
+def _read_index_source(path: Path, document_index: str | Path | None) -> tuple[str, pd.DataFrame]:
+    """Read the index file given, or the one inside the corpus; return where it came from and its rows."""
+    if not path.is_dir() and not (path.is_file() and zipfile.is_zipfile(path)):
+        raise ValueError(f"{path} is neither a folder nor a zip file")
+
+    missing_hint = f"No {DOCUMENT_INDEX_NAME} in {path}; pass --document-index with the index the corpus builder wrote"
+    if document_index is not None:
+        if not Path(document_index).is_file():
+            raise FileNotFoundError(f"Document index does not exist: {document_index}")
+        return str(document_index), _read_index_frame(document_index)
+    if path.is_dir():
+        if not (path / DOCUMENT_INDEX_NAME).is_file():
+            raise FileNotFoundError(missing_hint)
+        return str(path / DOCUMENT_INDEX_NAME), _read_index_frame(path / DOCUMENT_INDEX_NAME)
+    with zipfile.ZipFile(path) as archive:
+        if DOCUMENT_INDEX_NAME not in archive.namelist():
+            raise FileNotFoundError(missing_hint)
+        with archive.open(DOCUMENT_INDEX_NAME) as handle:
+            return f"{path}:{DOCUMENT_INDEX_NAME}", _read_index_frame(handle)
+
+
+def load_document_index(source: str | Path, document_index: str | Path | None = None) -> pd.DataFrame:
+    """Read and check the corpus builder's `document_index.csv`.
 
     Args:
-        source (Path): The corpus folder or zip file.
+        source (str | Path): The corpus folder or zip file.
+        document_index (str | Path | None, optional): An index file kept outside the source. Defaults to None, which
+            reads `document_index.csv` inside the source.
 
     Returns:
-        dict[str, dict[str, str]]: Rows keyed by filename, with empty fields dropped.
+        pd.DataFrame: One row per document, sorted by the numeric `document_id`. Extra columns are kept.
+
+    Raises:
+        FileNotFoundError: If there is no index, or the given index file does not exist.
+        ValueError: If the source is neither a folder nor a zip, a required column is missing, `document_id` is not a
+            number, or a `document_id` or `filename` value is repeated.
     """
-    if source.is_dir():
-        filename = source / DOCUMENT_INDEX_NAME
-        if not filename.is_file():
-            logger.info(f"No {DOCUMENT_INDEX_NAME} in {source}; the documents carry only their title")
-            return {}
-        frame = pd.read_csv(filename, sep=";", dtype=str, keep_default_na=False)
-    elif source.is_file() and zipfile.is_zipfile(source):
-        with zipfile.ZipFile(source) as archive:
-            if DOCUMENT_INDEX_NAME not in archive.namelist():
-                logger.info(f"No {DOCUMENT_INDEX_NAME} in {source.name}; the documents carry only their title")
-                return {}
-            with archive.open(DOCUMENT_INDEX_NAME) as handle:
-                frame = pd.read_csv(handle, sep=";", dtype=str, keep_default_na=False, encoding="utf-8-sig")
-    else:
-        return {}  # the caller reports the source that is neither a folder nor a zip
+    location, frame = _read_index_source(Path(source), document_index)
 
-    return {str(row["filename"]): {str(k): v for k, v in row.items() if v and k != "filename"} for row in frame.to_dict("records")}
+    missing = [name for name in REQUIRED_INDEX_COLUMNS if name not in frame.columns]
+    if missing:
+        raise ValueError(f"{location} lacks the columns: {', '.join(missing)}")
+
+    duplicates = frame.loc[frame["filename"].duplicated(), "filename"].unique()
+    if len(duplicates):
+        raise ValueError(f"{location} repeats filename values: {', '.join(map(str, duplicates[:5]))}")
+
+    try:
+        frame["document_id"] = pd.to_numeric(frame["document_id"], errors="raise").astype(int)
+    except (ValueError, TypeError) as error:
+        raise ValueError(f"{location} has a document_id that is not a whole number: {error}") from error
+
+    duplicates = frame.loc[frame["document_id"].duplicated(), "document_id"].unique()
+    if len(duplicates):
+        raise ValueError(f"{location} repeats document_id values: {', '.join(map(str, duplicates[:5]))}")
+
+    return frame.sort_values("document_id").reset_index(drop=True)
 
 
-def _iter_document_files(source: Path) -> Iterator[tuple[str, str]]:
-    """Yield `(filename, text)` for every document in the corpus, in name order.
+@contextmanager
+def _open_corpus(source: Path) -> Iterator[tuple[list[str], Callable[[str], str]]]:
+    """Open a corpus folder or zip for reading.
 
     Args:
         source (Path): A folder of `.txt` files, or a zip holding them.
 
     Yields:
-        tuple[str, str]: The file name and its text.
+        tuple[list[str], Callable[[str], str]]: The sorted `.txt` names and a function that returns a file's text.
+
+    Raises:
+        ValueError: If `source` is neither a folder nor a zip file.
     """
     if source.is_dir():
-        for filename in sorted(source.iterdir()):
-            if filename.suffix == ".txt":
-                yield filename.name, filename.read_text(encoding="utf-8")
+        names = sorted(entry.name for entry in source.iterdir() if entry.suffix == ".txt")
+        yield names, lambda name: (source / name).read_text(encoding="utf-8")
     elif source.is_file() and zipfile.is_zipfile(source):
         with zipfile.ZipFile(source) as archive:
-            for name in sorted(archive.namelist()):
-                if name.endswith(".txt"):
-                    yield name, archive.read(name).decode("utf-8")
+            names = sorted(name for name in archive.namelist() if name.endswith(".txt"))
+            yield names, lambda name: archive.read(name).decode("utf-8")
     else:
         raise ValueError(f"{source} is neither a folder nor a zip file")
 
@@ -122,36 +168,96 @@ def parse_document(filename: str, text: str, metadata: dict[str, str] | None = N
     )
 
 
-def read_documents(source: str | Path, limit: int | None = None) -> list[Document]:
-    """Read the documents of a corpus folder or zip.
+@dataclass
+class Skip:
+    """One document that has no VRT file, or whose tokens do not match its text.
+
+    Attributes:
+        document_id (int): The `document_id` of the index row.
+        filename (str): The `filename` of the index row.
+        reason (str): Why the document was skipped, or what differs.
+    """
+
+    document_id: int
+    filename: str
+    reason: str
+
+
+@dataclass
+class Selection:
+    """The documents chosen from the index rows, and what happened to the rows that gave none.
+
+    Attributes:
+        documents (list[Document]): Documents with a body, in `document_id` order.
+        skips (list[Skip]): Rows with no article file or an empty body.
+        unindexed (list[str]): Article files that no index row names.
+        selected (int): The number of index rows selected.
+    """
+
+    documents: list[Document]
+    skips: list[Skip]
+    unindexed: list[str]
+    selected: int
+
+
+def select_documents(source: str | Path, index: pd.DataFrame, limit: int | None = None) -> Selection:
+    """Read the article file of each selected index row.
 
     Args:
-        source (str | Path): The corpus to read.
-        limit (int | None, optional): Stop after this many documents. Defaults to None, which reads all.
+        source (str | Path): The corpus folder or zip.
+        index (pd.DataFrame): The checked index from `load_document_index`.
+        limit (int | None, optional): Select only the first N rows. Defaults to None, which selects all.
 
     Returns:
-        list[Document]: The documents, in file name order.
+        Selection: The documents with a body, the skipped rows and the files without a row.
 
     Raises:
-        ValueError: If `source` is neither a folder nor a zip file, or holds no documents.
+        ValueError: If `source` is neither a folder nor a zip file.
     """
-    path = Path(source)
-    index = _read_index(path)
-
+    rows = index if limit is None else index.head(limit)
     documents: list[Document] = []
-    for filename, text in _iter_document_files(path):
-        if limit is not None and len(documents) >= limit:
-            break
-        document = parse_document(filename, text, index.get(filename))
-        if not document.body:
-            logger.warning(f"No body in {filename}; skipped")
-            continue
-        documents.append(document)
+    skips: list[Skip] = []
 
-    if not documents:
-        raise ValueError(f"No documents with a body in {source}")
+    with _open_corpus(Path(source)) as (names, read_text):
+        present = set(names)
+        indexed = set(index["filename"])
+        unindexed = [name for name in names if name not in indexed]
+        for name in unindexed:
+            logger.warning(f"unindexed file {name}: not in the document index")
 
-    return documents
+        for row in rows.to_dict("records"):
+            document_id, filename = int(row["document_id"]), str(row["filename"])
+            reason: str | None = None
+            if filename not in present:
+                reason = "no article file"
+            else:
+                document = parse_document(filename, read_text(filename), {str(k): str(v) for k, v in row.items() if v != ""})
+                document.document_id = document_id
+                document.filename = filename
+                if document.body:
+                    documents.append(document)
+                else:
+                    reason = "empty body"
+            if reason is not None:
+                skips.append(Skip(document_id, filename, reason))
+                logger.warning(f"skipped document_id={document_id} filename={filename}: {reason}")
+
+    return Selection(documents=documents, skips=skips, unindexed=unindexed, selected=len(rows))
+
+
+def tokens_match_text(text: str, sentences: list[list[Span]]) -> bool:
+    """Tell whether the tokens hold every non-whitespace character of the text, in order.
+
+    Args:
+        text (str): The text that was split into sentences and tokens.
+        sentences (list[list[Span]]): The tokens of each sentence.
+
+    Returns:
+        bool: True when the text and the joined tokens differ at most in whitespace.
+    """
+    expected = re.sub(r"\s", "", text)
+    found = re.sub(r"\s", "", "".join(token for sentence in sentences for token, _, _ in sentence))
+    return expected == found
 
 
 class AnnotationPipeline:
@@ -160,11 +266,13 @@ class AnnotationPipeline:
     Attributes:
         dehyphenator (SwedishDehyphenator | None): Used for each body when not None.
         tagger (Tagger): The tagger that adds lemma, POS and XPOS.
+        span_differences (list[Skip]): The documents whose tokens did not match their text.
     """
 
     def __init__(self, tagger: Tagger, dehyphenator: SwedishDehyphenator | None = None) -> None:
         self.tagger: Tagger = tagger
         self.dehyphenator: SwedishDehyphenator | None = dehyphenator
+        self.span_differences: list[Skip] = []
 
     def prepare(self, document: Document) -> str:
         """Run the text half of the pipeline for one document.
@@ -180,6 +288,8 @@ class AnnotationPipeline:
     def annotate(self, document: Document) -> TaggedText:
         """Turn one document into a tagged text ready for VRT.
 
+        A document whose tokens do not match its text is recorded in `span_differences` and still tagged.
+
         Args:
             document (Document): The document.
 
@@ -191,9 +301,43 @@ class AnnotationPipeline:
         """
         text = self.prepare(document)
         sentences = SegmenterRepository.sentences_of_tokens(text)
+        if not tokens_match_text(text, sentences):
+            reason = "token span difference"
+            self.span_differences.append(Skip(document.document_id, document.filename, reason))
+            logger.warning(f"{reason} document_id={document.document_id} filename={document.filename}")
         tokens_per_sentence = [[token for token, _, _ in sentence] for sentence in sentences]
 
         return TaggedText(sentences=self.tagger.tag_sentences(tokens_per_sentence))
+
+
+@dataclass
+class RunReport:
+    """What happened to each selected index row.
+
+    Attributes:
+        selected (int): The number of index rows selected.
+        produced (int): The number of VRT files written.
+        skips (list[Skip]): Rows with no VRT file, with the reason.
+        unindexed (list[str]): Article files that no index row names.
+        span_differences (list[Skip]): Documents whose tokens did not match their text.
+    """
+
+    selected: int = 0
+    produced: int = 0
+    skips: list[Skip] = field(default_factory=list)
+    unindexed: list[str] = field(default_factory=list)
+    span_differences: list[Skip] = field(default_factory=list)
+
+    def _count(self, prefix: str) -> int:
+        return sum(1 for skip in self.skips if skip.reason.startswith(prefix))
+
+    def summary(self) -> str:
+        """Return the reconciliation line: selected rows as VRT files plus each kind of skip."""
+        return (
+            f"Reconciliation: {self.selected} rows selected = {self.produced} VRT files + {self._count('no article file')} missing + "
+            f"{self._count('empty body')} empty + {self._count('rejected token')} rejected token + "
+            f"{self._count('annotation failed')} failed; {len(self.unindexed)} unindexed files"
+        )
 
 
 def write_index(rows: list[dict[str, Any]], folder: Path) -> None:
@@ -206,67 +350,78 @@ def write_index(rows: list[dict[str, Any]], folder: Path) -> None:
     pd.DataFrame(rows).to_csv(folder / VRT_INDEX_NAME, index=False, sep=";", encoding="utf-8-sig")
 
 
-def annotate_corpus(
+def annotate_corpus(  # noqa: PLR0913, PLR0917 - the run's inputs; the index is required, the rest are options
     source: str | Path,
     output_folder: str | Path,
     tagger: Tagger,
+    document_index: pd.DataFrame,
     dehyphenator: SwedishDehyphenator | None = None,
     limit: int | None = None,
-) -> pd.DataFrame:
-    """Annotate every document in `source` and write one VRT file per document.
+) -> tuple[pd.DataFrame, RunReport]:
+    """Annotate the documents the index selects and write one VRT file per document.
 
     Args:
         source (str | Path): Corpus folder or zip.
         output_folder (str | Path): Folder the VRT files and `vrt_index.csv` are written to.
         tagger (Tagger): The tagger to use.
+        document_index (pd.DataFrame): The checked index from `load_document_index`.
         dehyphenator (SwedishDehyphenator | None, optional): Dehyphenates each body when given. Defaults to None.
-        limit (int | None, optional): Stop after this many documents. Defaults to None.
+        limit (int | None, optional): Select only the first N index rows. Defaults to None.
 
     Returns:
-        pd.DataFrame: One row per VRT file, also written as `vrt_index.csv`.
+        tuple[pd.DataFrame, RunReport]: One row per VRT file (also written as `vrt_index.csv`), and the run report.
 
     Raises:
         ValueError: If no document could be annotated.
+        RuntimeError: If the selected rows are not all accounted for, which is a code error.
     """
-    documents = read_documents(source, limit=limit)
+    selection = select_documents(source, document_index, limit=limit)
     folder = Path(output_folder)
     folder.mkdir(parents=True, exist_ok=True)
 
     pipeline = AnnotationPipeline(tagger=tagger, dehyphenator=dehyphenator)
+    report = RunReport(selected=selection.selected, skips=list(selection.skips), unindexed=selection.unindexed)
     rows: list[dict[str, Any]] = []
-    failed = 0
 
-    for document in documents:
+    for document in selection.documents:
         try:
             tagged = pipeline.annotate(document)
             vrt_file = f"{document.document_name}.vrt"
             write_vrt(folder / vrt_file, tagged)
         except ValueError as error:
-            failed += 1
-            logger.error(f"FAILED: {document.document_name}: {error}")
+            reason = f"rejected token: {error}" if isinstance(error, InvalidTokenError) else f"annotation failed: {error}"
+            report.skips.append(Skip(document.document_id, document.filename, reason))
+            logger.error(f"skipped document_id={document.document_id} filename={document.filename}: {reason}")
             continue
 
         rows.append(
             {
+                "document_id": document.document_id,
                 "document_name": document.document_name,
+                "filename": document.filename,
                 "title": document.title,
                 **document.index_fields(),
                 "vrt_file": vrt_file,
                 "num_sentences": len(tagged.sentences),
                 "num_tokens": tagged.num_tokens,
-                "tagger": "stanza",
-                "stanza_datadir": tagger.folder,
+                **tagger.identity,
+                "dehyphen": dehyphenator is not None,
             }
         )
         logger.debug(f"wrote {vrt_file}: {tagged.num_tokens} tokens in {len(tagged.sentences)} sentences")
 
+    report.produced = len(rows)
+    report.span_differences = list(pipeline.span_differences)
+
+    names = ", ".join(difference.filename for difference in report.span_differences)
+    logger.info(f"Token span differences: {len(report.span_differences)}" + (f": {names}" if names else ""))
+    logger.info(report.summary())
+
+    if report.selected != report.produced + len(report.skips):
+        raise RuntimeError(f"{report.selected} rows selected but {report.produced} files and {len(report.skips)} skips accounted for")
     if not rows:
         raise ValueError(f"No document could be annotated from {source}")
 
-    frame = pd.DataFrame(rows)
     write_index(rows, folder)
 
-    if failed:
-        logger.warning(f"{failed} of {len(documents)} documents failed; see the errors above")
-
-    return frame
+    return pd.DataFrame(rows), report

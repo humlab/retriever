@@ -55,7 +55,7 @@ def test_to_vrt_leaves_the_token_text_as_it_is() -> None:
     ],
 )
 def test_validate_token_refuses_a_field_that_would_break_the_line(token: Token, message: str) -> None:
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises(vrt.InvalidTokenError, match=message):
         vrt.validate_token(token)
 
 

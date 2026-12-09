@@ -1,3 +1,4 @@
+# ruff: noqa: PLR2004 - the tests compare with the row and token counts of small synthetic corpora
 from pathlib import Path
 from typing import Any
 
@@ -92,7 +93,23 @@ def test_report_counts_what_was_detected_and_decided(dehyphenator: SwedishDehyph
 def test_report_says_what_the_counts_mean(dehyphenator: SwedishDehyphenator) -> None:
     dehyphenator.dehyphen_text("Regering-\nens beslut")
 
-    assert str(dehyphenator.report) == "1 dashed forms: 1 resolved, 0 left dashed"
+    assert str(dehyphenator.report) == "1 dashed forms: 1 resolved, 0 left dashed, 1 added to the whitelist"
+
+
+def test_report_counts_whitelist_additions_once(dehyphenator: SwedishDehyphenator) -> None:
+    dehyphenator.dehyphen_text("Regering-\nens beslut och Regering-\nens plan")
+
+    assert dehyphenator.report.resolved == 2
+    assert dehyphenator.report.whitelist_added == 1
+
+
+def test_detected_equals_resolved_plus_left_dashed(dehyphenator: SwedishDehyphenator) -> None:
+    dehyphenator.dehyphen_text("Regering-\nens beslut, hus-\nbåten, EU-\nprojektet och qwx-\nzyv")
+
+    report = dehyphenator.report
+    assert report.detected == 4
+    assert report.left_dashed >= 1
+    assert report.detected == report.resolved + report.left_dashed
 
 
 def test_report_adds_up_over_calls(dehyphenator: SwedishDehyphenator) -> None:

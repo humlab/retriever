@@ -4,7 +4,7 @@
 
 **Goal:** Reconcile every run against the selected index rows and report what happened to each one.
 
-**Readiness:** Validated.
+**Readiness:** Validated. **Status:** Implemented on 2026-12-09; evidence is in Implementation Evidence below.
 
 **Sources:** [Proposal](POS_TAGGED_VRT_CORPUS.md) (`P-AC-1`, `P-AC-2`, `P-AC-4`, `P-AC-5`, `P-AC-7`, `P-AC-10`) and [Phase 2 of the phase plan](POS_TAGGED_VRT_CORPUS_PHASE_PLAN.md). Related: [Phase 1 task plan](POS_TAGGED_VRT_CORPUS_PHASE_1_TASK_PLAN.md).
 
@@ -85,7 +85,7 @@
 
 **Tasks:**
 
-* [ ] `T1.1` **Change:** Load and check the index.
+* [x] `T1.1` **Change:** Load and check the index.
   * **Target:** `src/pipeline.py::load_document_index` (replaces `_read_index`), new constant `REQUIRED_INDEX_COLUMNS = ("document_id", "filename", "source", "date", "year", "media")`.
   * **Current → required:** Optional index inside the source → `load_document_index(source: str | Path, document_index: str | Path | None = None) -> pd.DataFrame`, which always returns a checked index or raises.
   * **Implementation:**
@@ -98,13 +98,13 @@
     7. A source that is neither a folder nor a zip raises `ValueError(f"{source} is neither a folder nor a zip file")`, as today.
   * **Constraints:** `url` stays optional. Extra columns are kept and ignored.
   * **Validation:** `V-1` (`T1.3` tests), `V-4`.
-* [ ] `T1.2` **Change:** Add the option and load the index first.
+* [x] `T1.2` **Change:** Add the option and load the index first.
   * **Target:** `scripts/annotate_corpus.py::main`.
   * **Current → required:** The tagger loads before the corpus is read → `--document-index` option (`document_index: str | None = None`), and `load_document_index` runs before `SwedishDehyphenator` and `StanzaTagger` are built. The frame is passed to `annotate_corpus` (`T2.3`).
   * **Implementation:** Document the option in the docstring: "The corpus builder's `document_index.csv`. Needed for a folder run, whose index is in `data/logs/<run>/`. Defaults to the index inside the source."
   * **Constraints:** The run folder and `run.log` are still created first, so the error is in `run.log`. No `.vrt` file is written.
   * **Validation:** `V-1`, `V-4`.
-* [ ] `T1.3` **Test:** Cover loading and stopping.
+* [x] `T1.3` **Test:** Cover loading and stopping.
   * **Target:** `tests/annotate_corpus_test.py`, `tests/annotate_cli_test.py`.
   * **Implementation:** Add an `_write_index(folder, rows)` helper in each module that writes a semicolon-separated `utf-8-sig` CSV. Tests:
     - `test_load_document_index_reads_the_index_inside_a_folder`, `..._inside_a_zip`, `..._given_separately` (index in another `tmp_path` folder).
@@ -128,12 +128,12 @@
 
 **Tasks:**
 
-* [ ] `T2.1` **Change:** Give rejected tokens their own exception.
+* [x] `T2.1` **Change:** Give rejected tokens their own exception.
   * **Target:** `src/vrt.py`, NEW class `InvalidTokenError(ValueError)`; `validate_token`.
   * **Current → required:** `ValueError` → `InvalidTokenError` with the same messages.
   * **Constraints:** Subclass of `ValueError`, so existing callers and `pytest.raises(ValueError, ...)` tests still pass.
   * **Validation:** `V-1` (`tests/vrt_test.py::test_validate_token_refuses_a_field_that_would_break_the_line` expects `InvalidTokenError`).
-* [ ] `T2.2` **Change:** Select documents from index rows.
+* [x] `T2.2` **Change:** Select documents from index rows.
   * **Target:** `src/pipeline.py`: `Document` gains `document_id: int` and `filename: str`; NEW `Skip` dataclass (`document_id: int`, `filename: str`, `reason: str`); NEW `Selection` dataclass (`documents: list[Document]`, `skips: list[Skip]`, `unindexed: list[str]`, `selected: int`); NEW `select_documents(source, index: pd.DataFrame, limit: int | None = None) -> Selection`. `read_documents` and `_iter_document_files` are removed.
   * **Current → required:** Files in name order, limit on documents with a body → rows in `document_id` order, limit on rows.
   * **Implementation:**
@@ -144,7 +144,7 @@
     5. Log each skip at WARNING as `skipped document_id=<id> filename=<name>: <reason>`, and each unindexed file at WARNING as `unindexed file <name>: not in the document index`.
   * **Constraints:** Files are only read. `parse_document` keeps its signature; its new fields get defaults (`document_id=-1`, `filename=""`) so existing callers keep working.
   * **Validation:** `V-1`.
-* [ ] `T2.3` **Change:** Reconcile the run.
+* [x] `T2.3` **Change:** Reconcile the run.
   * **Target:** `src/pipeline.py::annotate_corpus`; NEW `RunReport` dataclass.
   * **Current → required:** `annotate_corpus(source, output_folder, tagger, dehyphenator=None, limit=None) -> pd.DataFrame` → `annotate_corpus(source, output_folder, tagger, document_index: pd.DataFrame, dehyphenator=None, limit=None) -> tuple[pd.DataFrame, RunReport]`.
   * **Implementation:**
@@ -155,7 +155,7 @@
     5. Write `vrt_index.csv` only when at least one VRT was produced. With none, log the reconciliation line, then raise `ValueError(f"No document could be annotated from {source}")` as today.
   * **Constraints:** Keep the `FAILED` wording out; tests assert the new format. `scripts/annotate_corpus.py::main` unpacks the tuple and keeps its `Run summary:` line.
   * **Validation:** `V-1`.
-* [ ] `T2.4` **Test:** Reconcile a mixed corpus.
+* [x] `T2.4` **Test:** Reconcile a mixed corpus.
   * **Target:** `tests/annotate_corpus_test.py`.
   * **Implementation:**
     - Replace the `corpus_folder` fixture with one that also writes `document_index.csv` for `one.txt` and `two.txt`. Rewrite the `read_documents` tests against `select_documents`, and pass `document_index=annotate.load_document_index(corpus_folder)` in every `annotate_corpus` call.
@@ -179,19 +179,19 @@
 
 **Tasks:**
 
-* [ ] `T3.1` **Change:** Count fallback tags.
+* [x] `T3.1` **Change:** Count fallback tags.
   * **Target:** `src/tagging.py::StanzaTagger.__init__`, `tag_sentence`; `Tagger` protocol.
   * **Current → required:** Fallbacks are silent → `self.fallbacks: collections.Counter[str]` with keys `lemma`, `pos`, `xpos`, one count per token field that was substituted. `xpos` counts when `word.xpos` is empty, whether the value came from `upos` or `X`.
   * **Implementation:** Add `fallbacks: Counter[str]` to the `Tagger` protocol. Counts cover every tagged sentence, including those of documents later skipped.
   * **Constraints:** The token values do not change.
   * **Validation:** `V-1`: extend `tests/tagging_test.py::test_tag_sentence_falls_back_when_stanza_gives_no_lemma_or_tag` to assert `tagger.fallbacks == Counter(lemma=1, pos=1, xpos=1)`, and assert an empty counter in `test_tag_sentence_maps_the_stanza_words_to_tokens`.
-* [ ] `T3.2` **Change:** Check token spans per document.
+* [x] `T3.2` **Change:** Check token spans per document.
   * **Target:** `src/pipeline.py`, NEW `tokens_match_text(text: str, sentences: list[list[Span]]) -> bool`; `AnnotationPipeline.annotate`.
   * **Current → required:** No check → `annotate` compares `re.sub(r"\s", "", text)` with the joined token texts, each also stripped of whitespace, for the text passed to `SegmenterRepository.sentences_of_tokens`. A mismatch adds a `Skip`-shaped record (identity, reason `token span difference`) to `AnnotationPipeline.span_differences` and logs it at WARNING. The document is still written.
   * **Implementation:** `annotate_corpus` copies `pipeline.span_differences` into `RunReport.span_differences` and logs at INFO `Token span differences: <n>`, followed by `: <name>, <name>` when `n > 0`.
   * **Constraints:** Tokenization does not change. `Span` is imported from `tokenization`.
   * **Validation:** `V-1`: in `tests/annotate_corpus_test.py`, `test_tokens_match_text_ignores_whitespace_and_punctuation_splits` (text `"Hej, du.\n\nJa."` with its real tokens → True) and `test_tokens_match_text_finds_a_dropped_character` (one token removed → False); `test_annotate_corpus_names_a_document_with_a_span_difference` monkeypatches `pipeline.SegmenterRepository.sentences_of_tokens` to drop the last token of `two.txt` and asserts `report.span_differences` names `two` and `caplog` holds `Token span differences: 1`.
-* [ ] `T3.3` **Change:** Count whitelist additions.
+* [x] `T3.3` **Change:** Count whitelist additions.
   * **Target:** `src/dehyphenation.py::DehyphenationReport` (`whitelist_added: int = 0`, `summary`), `SwedishDehyphenator._resolve`.
   * **Current → required:** Not counted → incremented where `_resolve` adds `selected_key` to the whitelist. `summary` becomes `"<n> dashed forms: <r> resolved, <l> left dashed, <w> added to the whitelist"`.
   * **Constraints:** `add_to_whitelist` (a manual review call) does not count. No decision changes.
@@ -209,28 +209,28 @@
 
 **Tasks:**
 
-* [ ] `T4.1` **Change:** Give the tagger an identity.
+* [x] `T4.1` **Change:** Give the tagger an identity.
   * **Target:** `src/tagging.py::StanzaTagger.__init__`; `Tagger` protocol gains `identity: dict[str, str]`.
   * **Current → required:** The pipeline writes `tagger="stanza"` and `stanza_datadir` → `identity` holds, in order: `tagger` (`"stanza"`), `stanza_datadir`, `stanza_version` (`stanza.__version__`), and for each key in `STANZA_MODELS["sv"]` (`lem_model` as `lemma_model`, `pos_model`, `pretrain_pos_model`) the relative path and a `<name>_sha256` column.
   * **Implementation:** NEW helper `file_sha256(path: str) -> str` reading in 1 MiB blocks. Compute once in `__init__`, after Stanza is imported.
   * **Constraints:** `folder` stays on the protocol. The tagging test fake (`fixture_fake_stanza`) gains `__version__="0.0-test"`; do not fall back silently when the attribute is missing.
   * **Validation:** `V-1`: NEW `tests/tagging_test.py::test_identity_names_the_models_and_their_hashes` (empty model files → each hash is `e3b0c442...b855`, `stanza_version == "0.0-test"`).
-* [ ] `T4.2` **Change:** Write the new columns.
+* [x] `T4.2` **Change:** Write the new columns.
   * **Target:** `src/pipeline.py::annotate_corpus`; `AnnotationPipeline` records whether a dehyphenator is set.
   * **Current → required:** Columns `document_name … stanza_datadir` → `document_id`, `document_name`, `filename`, `title`, `source`, `date`, `year`, `media`, `url`, `vrt_file`, `num_sentences`, `num_tokens`, then `tagger.identity` in its order, then `dehyphen` (`True` or `False`).
   * **Constraints:** One row per produced VRT file only. Metadata comes from the index row.
   * **Validation:** `V-1`, `V-5`.
-* [ ] `T4.3` **Change:** Keep the report in `run.log` at default verbosity.
+* [x] `T4.3` **Change:** Keep the report in `run.log` at default verbosity.
   * **Target:** `scripts/annotate_corpus.py::main`.
   * **Current → required:** `run.log` uses the console level → `run.log` uses `resolve_log_level(max(verbose, 1))`; the console keeps `resolve_log_level(verbose)`. After the run, log at INFO `Fallback tags: <l> lemma, <p> pos, <x> xpos` from `tagger.fallbacks`, and `dehyphen: <report>` or `dehyphen: off`.
   * **Constraints:** The corpus builder's logging does not change.
   * **Validation:** `V-1`, `V-5`.
-* [ ] `T4.4` **Change:** Exit with an error when a row was skipped.
+* [x] `T4.4` **Change:** Exit with an error when a row was skipped.
   * **Target:** `scripts/annotate_corpus.py::main`.
   * **Current → required:** The command exits 0 when at least one VRT was written → after the report lines, `raise typer.Exit(code=1)` when `report.skips` is not empty. A run that produces no file already raises (`T2.3`). Both write the reconciliation line first, so the cause is in `run.log`.
   * **Constraints:** Files and `vrt_index.csv` are written before the exit. Unindexed files and span differences do not change the exit code.
   * **Validation:** `V-1`, `V-5`.
-* [ ] `T4.5` **Test:** Check columns and the default-verbosity log.
+* [x] `T4.5` **Test:** Check columns and the default-verbosity log.
   * **Target:** `tests/annotate_corpus_test.py`, `tests/annotate_cli_test.py`.
   * **Implementation:**
     - Both `FakeTagger` classes gain `fallbacks = Counter()` and an `identity` dict with the keys of `T4.1`.
@@ -253,7 +253,7 @@
 
 **Tasks:**
 
-* [ ] `T5.1` **Change:** Describe the Phase 2 behavior.
+* [x] `T5.1` **Change:** Describe the Phase 2 behavior.
   * **Target:** `README.md`; `src/pipeline.py` module docstring ("metadata is read from the `document_index.csv` … when it is there"); `scripts/annotate_corpus.py` module docstring.
   * **Current → required:** No index requirement → the example command for a folder run passes `--document-index data/logs/<run timestamp>/document_index.csv`; text states the six required columns, `document_id` order, that `--limit` counts index rows, that unindexed files are listed and not annotated, the skip kinds, the `vrt_index.csv` columns, and that `run.log` keeps the report without `-v`.
   * **Constraints:** Follow `.github/instructions/readme.instructions.md`. Describe plain VRT only; Phase 3 behavior is not described.
@@ -303,25 +303,48 @@
 | Tests | `tests/annotate_corpus_test.py`, `tests/annotate_cli_test.py`, `tests/tagging_test.py`, `tests/dehyphenation_test.py`, `tests/vrt_test.py` | `T1.3`, `T2.4`, `T3.1`–`T3.3`, `T4.1`, `T4.5` | `V-1`, `V-2` |
 | Documentation | `README.md`, module docstrings | `T5.1` | `V-6` |
 
+## Implementation Evidence
+
+Run on 2026-12-09, branch `pos-tagged-vrt-corpus`, on top of the committed Phase 1.
+
+| ID | Command or method | Result |
+|---|---|---|
+| `V-1` | `uv run pytest tests/annotate_corpus_test.py tests/annotate_cli_test.py tests/tagging_test.py tests/dehyphenation_test.py tests/vrt_test.py` | Pass: 101 passed |
+| `V-2` | `make test` | Pass: 151 passed, 2 skipped |
+| `V-3` | `uv run mypy --strict src tests`, `uv run mypy --strict src scripts`, `uv run ruff check src scripts tests`, `uv run ruff format --check src scripts tests` | Pass. `make typing` was not run; it failed before this phase (duplicate module names) |
+| `V-4` | Scratch folder with one `.txt` and no index, then `--document-index` pointing to a CSV without `media` | Pass: first error names `--document-index`, second names `media`; neither mentions the model folder; no `.vrt` file |
+| `V-5` | Real run on `data/local_press_climate_20261202.zip`, `--limit 20`, output in the scratchpad | Pass: `Reconciliation: 20 rows selected = 20 VRT files + 0 missing + 0 empty + 0 rejected token + 0 failed; 0 unindexed files`; `Fallback tags: 0 lemma, 0 pos, 0 xpos`; `Token span differences: 0`; `dehyphen: 11 dashed forms: 9 resolved, 2 left dashed, 8 added to the whitelist`; `vrt_index.csv` has 20 rows with the `T4.2` columns and the three model hashes equal `sha256sum` output; exit 0 |
+| `V-6` | Read `README.md` and both module docstrings | Pass: `--document-index`, required columns, `document_id` order, `--limit` on rows, skip kinds, exit code, `vrt_index.csv` columns and the default `run.log` lines are described |
+| `V-7` | `git diff --stat -- pyproject.toml uv.lock` | Pass: no output |
+
+Criteria with supporting evidence: `PH2-AC-1` to `PH2-AC-8`. The V-5 run had no skipped row, so the non-zero exit (`PH2-AC-8`), skip itemization (`PH2-AC-2`) and non-zero span differences (`PH2-AC-4`) are shown by the fixture tests (`test_annotate_corpus_reconciles_every_selected_row`, `test_main_exits_with_an_error_when_a_row_is_skipped`, `test_annotate_corpus_names_a_document_with_a_span_difference`), not by the real run.
+
+**Deviations**
+
+- `scripts/annotate_corpus.py::main` logs the index error before re-raising, so the cause is in `run.log` as `T1.2` requires. Without it the exception reached only the console.
+- `load_document_index` checks repeated `document_id` values after converting to integers, so `"01"` and `"1"` count as the same id. Repeated `filename` values are checked first. A helper, `_read_index_source`, keeps the function under the complexity limit.
+- `main` flushes the dehyphenator in a `finally`, so the whitelist is saved when the run later stops with an error.
+- `tests/annotate_corpus_test.py` and `tests/dehyphenation_test.py` start with a file-level `# ruff: noqa: PLR2004`, because they compare with counts of small synthetic corpora.
+
 ## Progress Tracker
 
 | Area | Status | Dependencies | Notes |
 |---|---|---|---|
-| Area 1: Require a usable document index | Not started | None | |
-| Area 2: Select by index and reconcile | Not started | Area 1 | |
-| Area 3: Count fallbacks, span differences and whitelist additions | Not started | None | |
-| Area 4: Extend `vrt_index.csv` and report at default verbosity | Not started | Areas 2, 3 | Touches `src/tagging.py` with Phase 1 |
-| Area 5: Update the README | Not started | Areas 1 to 4 | |
+| Area 1: Require a usable document index | Done | None | `V-1`, `V-4` pass |
+| Area 2: Select by index and reconcile | Done | Area 1 | `V-1`, `V-5` pass |
+| Area 3: Count fallbacks, span differences and whitelist additions | Done | None | `V-1` passes |
+| Area 4: Extend `vrt_index.csv` and report at default verbosity | Done | Areas 2, 3 | `V-1`, `V-5` pass; built on the committed Phase 1 `StanzaTagger` |
+| Area 5: Update the README | Done | Areas 1 to 4 | `V-6` passes |
 
 ## Definition Of Done
 
-- [ ] Every acceptance criterion has the evidence listed in the coverage table.
-- [ ] All work areas and deliverables are complete.
-- [ ] `V-1` to `V-3` and `V-5` to `V-7` pass, and `V-4` gives the stated errors.
-- [ ] Preserved behavior is regression-tested: folder and zip input, plain VRT output (`test_output_is_plain_verticalized_text`), `--no-dehyphen`, whitelist persistence (`test_main_keeps_the_whitelist_between_runs`), and unchanged token values.
-- [ ] `README.md` and the module docstrings match the code.
-- [ ] This tracker and the phase plan's Phase 2 status are updated, and deviations are recorded.
-- [ ] No unresolved question affects implementation, correctness or validation.
+- [x] Every acceptance criterion has the evidence listed in the coverage table.
+- [x] All work areas and deliverables are complete.
+- [x] `V-1` to `V-3` and `V-5` to `V-7` pass, and `V-4` gives the stated errors.
+- [x] Preserved behavior is regression-tested: folder and zip input, plain VRT output (`test_output_is_plain_verticalized_text`), `--no-dehyphen`, whitelist persistence (`test_main_keeps_the_whitelist_between_runs`), and unchanged token values.
+- [x] `README.md` and the module docstrings match the code.
+- [x] This tracker and the phase plan's Phase 2 status are updated, and deviations are recorded.
+- [x] No unresolved question affects implementation, correctness or validation.
 
 ## Risks And Open Questions
 

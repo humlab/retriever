@@ -1,4 +1,6 @@
+# ruff: noqa: PLR2004 - the tests compare with the row and token counts of small synthetic corpora
 import zipfile
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -7,24 +9,55 @@ import pytest
 
 import pipeline as annotate
 from dehyphenation import SwedishDehyphenator
+from tokenization import SegmenterRepository, Span
 from vrt import POSITIONAL_ATTRIBUTES, Sentence, Token, to_vrt
 
 pytest.importorskip("nltk", reason="the sentence model needs nltk")
 
 
+INDEX_COLUMNS = ("document_id", "filename", "source", "date", "year", "media")
+
+
+def _row(document_id: int, filename: str, **fields: str) -> dict[str, str]:
+    row = {
+        "document_id": str(document_id),
+        "filename": filename,
+        "source": "Kuriren",
+        "date": "2020-12-04",
+        "year": "2020",
+        "media": "webb",
+    }
+    return {**row, **fields}
+
+
+def _write_index(folder: Path, rows: list[dict[str, str]]) -> Path:
+    path = folder / "document_index.csv"
+    pd.DataFrame(rows).to_csv(path, sep=";", index=False, encoding="utf-8-sig")
+    return path
+
+
 class FakeTagger:
-    """Stands in for Stanza: upper-cases the lemma so the pipeline's wiring is visible in the output."""
+    """Stands in for Stanza: lower-cases the lemma so the pipeline's wiring is visible in the output."""
 
     folder: str = "/models/stanza"
 
-    def __init__(self, fail_on: str | None = None) -> None:
+    def __init__(self, fail_on: str | None = None, reject_on: str | None = None) -> None:
         self.fail_on = fail_on
+        self.reject_on = reject_on
+        self.fallbacks: Counter[str] = Counter()
+        self.identity: dict[str, str] = {"tagger": "stanza", "stanza_datadir": self.folder, "stanza_version": "0.0-test"}
 
     def tag_sentences(self, sentences: list[list[str]]) -> list[Sentence]:
         if self.fail_on is not None and any(self.fail_on in token for sentence in sentences for token in sentence):
             raise ValueError("stanza returned 0 words for 3 tokens")
+        reject = self.reject_on
         return [
-            Sentence(tokens=[Token(word=token, lemma=token.lower(), pos="NN", xpos="NN.UTR.SIN") for token in tokens])
+            Sentence(
+                tokens=[
+                    Token(word=token, lemma="a\tb" if reject and reject in token else token.lower(), pos="NN", xpos="NN.UTR.SIN")
+                    for token in tokens
+                ]
+            )
             for tokens in sentences
         ]
 
@@ -39,6 +72,22 @@ def fixture_corpus_folder(tmp_path: Path) -> Path:
     folder.mkdir()
     (folder / "one.txt").write_text(DOCUMENT_ONE, encoding="utf-8")
     (folder / "two.txt").write_text(DOCUMENT_TWO, encoding="utf-8")
+    _write_index(folder, [_row(0, "one.txt"), _row(1, "two.txt")])
+    return folder
+
+
+@pytest.fixture(name="mixed_corpus")
+def fixture_mixed_corpus(tmp_path: Path) -> Path:
+    folder = tmp_path / "mixed"
+    folder.mkdir()
+    (folder / "ok_a.txt").write_text(DOCUMENT_TWO, encoding="utf-8")
+    (folder / "empty.txt").write_text("Bara en rad", encoding="utf-8")
+    (folder / "broken.txt").write_text("Rubrik\n\nEtt fail stycke.\n", encoding="utf-8")
+    (folder / "rejected.txt").write_text("Rubrik\n\nEtt reject stycke.\n", encoding="utf-8")
+    (folder / "ok_b.txt").write_text(DOCUMENT_TWO, encoding="utf-8")
+    (folder / "extra.txt").write_text(DOCUMENT_TWO, encoding="utf-8")
+    names = ["ok_a.txt", "missing.txt", "empty.txt", "broken.txt", "rejected.txt", "ok_b.txt"]
+    _write_index(folder, [_row(i, name) for i, name in enumerate(names, start=1)])
     return folder
 
 
@@ -54,7 +103,7 @@ def test_parse_document_without_a_body_keeps_an_empty_body() -> None:
     assert annotate.parse_document("one.txt", "Bara en rad").body == ""
 
 
-def test_index_fields_carry_the_metadata_the_vrt_cannot(corpus_folder: Path) -> None:
+def test_index_fields_carry_the_metadata_the_vrt_cannot() -> None:
     document = annotate.parse_document(
         "one.txt",
         DOCUMENT_ONE,
@@ -70,66 +119,130 @@ def test_index_fields_carry_the_metadata_the_vrt_cannot(corpus_folder: Path) -> 
     }
 
 
-def test_index_fields_are_empty_without_an_index_row(corpus_folder: Path) -> None:
+def test_index_fields_are_empty_without_an_index_row() -> None:
     document = annotate.parse_document("one.txt", DOCUMENT_ONE)
 
     assert document.index_fields() == dict.fromkeys(annotate.METADATA_FIELDS, "")
 
 
-def test_read_documents_reads_a_folder(corpus_folder: Path) -> None:
-    documents = annotate.read_documents(corpus_folder)
+def test_load_document_index_reads_the_index_inside_a_folder(corpus_folder: Path) -> None:
+    index = annotate.load_document_index(corpus_folder)
 
-    assert [a.document_name for a in documents] == ["one", "two"]
-
-
-def test_read_documents_takes_the_index_of_a_folder_run(corpus_folder: Path) -> None:
-    pd.DataFrame([{"filename": "one.txt", "source": "Kuriren", "date": "2020-12-04", "year": "2020", "media": "webb", "url": ""}]).to_csv(
-        corpus_folder / "document_index.csv", sep=";", index=False, encoding="utf-8-sig"
-    )
-
-    documents = annotate.read_documents(corpus_folder)
-
-    assert documents[0].metadata["source"] == "Kuriren"
-    assert documents[1].metadata == {}
+    assert list(index.filename) == ["one.txt", "two.txt"]
+    assert list(index.document_id) == [0, 1]
 
 
-def test_read_documents_reads_a_zip_and_its_index(tmp_path: Path) -> None:
+def test_load_document_index_reads_the_index_inside_a_zip(tmp_path: Path) -> None:
     archive = tmp_path / "corpus.zip"
-    index = "filename;source;year;media\none.txt;Kuriren;2020;print\n"
+    csv = _write_index(tmp_path, [_row(0, "one.txt")])
     with zipfile.ZipFile(archive, "w") as zipped:
         zipped.writestr("one.txt", DOCUMENT_ONE)
-        zipped.writestr("document_index.csv", index.encode("utf-8-sig"))
+        zipped.write(csv, "document_index.csv")
 
-    documents = annotate.read_documents(archive)
-
-    assert [a.document_name for a in documents] == ["one"]
-    assert documents[0].metadata == {"source": "Kuriren", "year": "2020", "media": "print"}
+    assert list(annotate.load_document_index(archive).filename) == ["one.txt"]
 
 
-def test_read_documents_skips_a_document_without_a_body(corpus_folder: Path, caplog: Any) -> None:
-    (corpus_folder / "three.txt").write_text("Bara en rad", encoding="utf-8")
+def test_load_document_index_reads_an_index_given_separately(corpus_folder: Path, tmp_path: Path) -> None:
+    elsewhere = tmp_path / "logs"
+    elsewhere.mkdir()
+    path = _write_index(elsewhere, [_row(7, "two.txt")])
+    (corpus_folder / "document_index.csv").unlink()
 
-    documents = annotate.read_documents(corpus_folder)
+    index = annotate.load_document_index(corpus_folder, path)
 
-    assert [a.document_name for a in documents] == ["one", "two"]
-    assert "No body in three.txt; skipped" in caplog.text
-
-
-def test_read_documents_stops_at_the_limit(corpus_folder: Path) -> None:
-    assert [a.document_name for a in annotate.read_documents(corpus_folder, limit=1)] == ["one"]
+    assert list(index.document_id) == [7]
 
 
-def test_read_documents_refuses_a_source_with_no_documents(tmp_path: Path) -> None:
-    empty = tmp_path / "empty"
-    empty.mkdir()
+def test_load_document_index_refuses_a_source_without_an_index(tmp_path: Path) -> None:
+    (tmp_path / "one.txt").write_text(DOCUMENT_ONE, encoding="utf-8")
 
-    with pytest.raises(ValueError, match="No documents with a body"):
-        annotate.read_documents(empty)
+    with pytest.raises(FileNotFoundError, match="--document-index"):
+        annotate.load_document_index(tmp_path)
 
 
-def test_read_documents_refuses_something_that_is_neither_a_folder_nor_a_zip(tmp_path: Path) -> None:
+def test_load_document_index_refuses_a_missing_index_file(corpus_folder: Path, tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError, match="nowhere.csv"):
+        annotate.load_document_index(corpus_folder, tmp_path / "nowhere.csv")
+
+
+@pytest.mark.parametrize("column", INDEX_COLUMNS)
+def test_load_document_index_names_a_missing_column(tmp_path: Path, column: str) -> None:
+    rows = [{k: v for k, v in _row(0, "one.txt").items() if k != column}]
+    _write_index(tmp_path, rows)
+
+    with pytest.raises(ValueError, match=f"lacks the columns: {column}"):
+        annotate.load_document_index(tmp_path)
+
+
+def test_load_document_index_refuses_duplicate_filenames(tmp_path: Path) -> None:
+    _write_index(tmp_path, [_row(0, "one.txt"), _row(1, "one.txt")])
+
+    with pytest.raises(ValueError, match="repeats filename values: one.txt"):
+        annotate.load_document_index(tmp_path)
+
+
+def test_load_document_index_refuses_duplicate_document_ids(tmp_path: Path) -> None:
+    _write_index(tmp_path, [_row(3, "one.txt"), _row(3, "two.txt")])
+
+    with pytest.raises(ValueError, match="repeats document_id values: 3"):
+        annotate.load_document_index(tmp_path)
+
+
+def test_load_document_index_refuses_a_document_id_that_is_not_a_number(tmp_path: Path) -> None:
+    _write_index(tmp_path, [{**_row(0, "one.txt"), "document_id": "abc"}])
+
+    with pytest.raises(ValueError, match="document_id"):
+        annotate.load_document_index(tmp_path)
+
+
+def test_load_document_index_sorts_by_document_id_as_a_number(tmp_path: Path) -> None:
+    _write_index(tmp_path, [_row(10, "a.txt"), _row(2, "b.txt"), _row(1, "c.txt")])
+
+    assert list(annotate.load_document_index(tmp_path).document_id) == [1, 2, 10]
+
+
+def test_load_document_index_refuses_something_that_is_neither_a_folder_nor_a_zip(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="neither a folder nor a zip"):
-        annotate.read_documents(tmp_path / "missing")
+        annotate.load_document_index(tmp_path / "missing")
+
+
+def test_select_documents_reads_a_folder_with_the_index_row(corpus_folder: Path) -> None:
+    selection = annotate.select_documents(corpus_folder, annotate.load_document_index(corpus_folder))
+
+    assert [d.document_name for d in selection.documents] == ["one", "two"]
+    assert [d.document_id for d in selection.documents] == [0, 1]
+    assert selection.documents[0].filename == "one.txt"
+    assert selection.documents[0].metadata["source"] == "Kuriren"
+    assert selection.selected == 2
+
+
+def test_select_documents_reads_a_zip(tmp_path: Path) -> None:
+    archive = tmp_path / "corpus.zip"
+    csv = _write_index(tmp_path, [_row(0, "one.txt")])
+    with zipfile.ZipFile(archive, "w") as zipped:
+        zipped.writestr("one.txt", DOCUMENT_ONE)
+        zipped.write(csv, "document_index.csv")
+
+    selection = annotate.select_documents(archive, annotate.load_document_index(archive))
+
+    assert [d.document_name for d in selection.documents] == ["one"]
+
+
+def test_select_documents_reports_missing_empty_and_unindexed_files(mixed_corpus: Path, caplog: Any) -> None:
+    selection = annotate.select_documents(mixed_corpus, annotate.load_document_index(mixed_corpus))
+
+    assert {skip.document_id: skip.reason for skip in selection.skips} == {2: "no article file", 3: "empty body"}
+    assert selection.unindexed == ["extra.txt"]
+    assert "skipped document_id=2 filename=missing.txt: no article file" in caplog.text
+    assert "unindexed file extra.txt" in caplog.text
+
+
+def test_select_documents_stops_at_the_limit_of_rows(mixed_corpus: Path) -> None:
+    selection = annotate.select_documents(mixed_corpus, annotate.load_document_index(mixed_corpus), limit=3)
+
+    assert selection.selected == 3
+    assert len(selection.documents) + len(selection.skips) == 3
+    assert selection.unindexed == ["extra.txt"]
 
 
 def test_pipeline_annotates_a_document_into_sentences() -> None:
@@ -153,16 +266,23 @@ def test_pipeline_dehyphenates_before_tokenizing(tmp_path: Path) -> None:
     assert dehyphenator.report.detected == 1
 
 
+def _run(folder: Path, output: Path, tagger: FakeTagger | None = None, **options: Any) -> tuple[pd.DataFrame, annotate.RunReport]:
+    return annotate.annotate_corpus(
+        folder, output, tagger=tagger or FakeTagger(), document_index=annotate.load_document_index(folder), **options
+    )
+
+
 def test_annotate_corpus_writes_one_vrt_and_one_index_row_per_document(corpus_folder: Path, tmp_path: Path) -> None:
     output = tmp_path / "vrt"
 
-    frame = annotate.annotate_corpus(corpus_folder, output, tagger=FakeTagger())
+    frame, report = _run(corpus_folder, output)
 
     assert sorted(path.name for path in output.glob("*.vrt")) == ["one.vrt", "two.vrt"]
     assert list(frame.document_name) == ["one", "two"]
     assert list(frame.vrt_file) == ["one.vrt", "two.vrt"]
     assert list(frame.tagger) == ["stanza", "stanza"]
-    assert list(frame.stanza_datadir) == ["/models/stanza", "/models/stanza"]
+    assert report.selected == 2
+    assert report.produced == 2
 
     written = (output / "one.vrt").read_text(encoding="utf-8")
     assert written.startswith("Regering-\tregering-\tNN\tNN.UTR.SIN\n")
@@ -170,7 +290,9 @@ def test_annotate_corpus_writes_one_vrt_and_one_index_row_per_document(corpus_fo
 
     index = pd.read_csv(output / "vrt_index.csv", sep=";")
     assert list(index.columns) == [
+        "document_id",
         "document_name",
+        "filename",
         "title",
         "source",
         "date",
@@ -182,26 +304,125 @@ def test_annotate_corpus_writes_one_vrt_and_one_index_row_per_document(corpus_fo
         "num_tokens",
         "tagger",
         "stanza_datadir",
+        "stanza_version",
+        "dehyphen",
     ]
+    assert list(index.document_id) == [0, 1]
+    assert list(index.dehyphen) == [False, False]
+
+
+def test_every_token_line_has_four_non_empty_fields(corpus_folder: Path, tmp_path: Path) -> None:
+    _run(corpus_folder, tmp_path / "vrt")
+
+    lines = [line for path in (tmp_path / "vrt").glob("*.vrt") for line in path.read_text(encoding="utf-8").splitlines()]
+
+    assert lines
+    assert all(len(line.split("\t")) == 4 and all(line.split("\t")) for line in lines)
+
+
+def test_annotate_corpus_marks_a_dehyphenated_run(corpus_folder: Path, tmp_path: Path) -> None:
+    dehyphenator = SwedishDehyphenator(data_folder=str(tmp_path / "dehyphen"), word_frequencies={"regeringens": 10})
+
+    frame, _ = _run(corpus_folder, tmp_path / "vrt", dehyphenator=dehyphenator)
+
+    assert list(frame.dehyphen) == [True, True]
+
+
+def test_annotate_corpus_reconciles_every_selected_row(mixed_corpus: Path, tmp_path: Path, caplog: Any) -> None:
+    output = tmp_path / "vrt"
+
+    frame, report = _run(mixed_corpus, output, FakeTagger(fail_on="fail", reject_on="reject"))
+
+    assert sorted(path.name for path in output.glob("*.vrt")) == ["ok_a.vrt", "ok_b.vrt"]
+    assert list(frame.filename) == ["ok_a.txt", "ok_b.txt"]
+    assert report.selected == 6
+    assert report.produced + len(report.skips) == report.selected
+    reasons = {skip.document_id: skip.reason for skip in report.skips}
+    assert reasons[2] == "no article file"
+    assert reasons[3] == "empty body"
+    assert reasons[4].startswith("annotation failed")
+    assert reasons[5].startswith("rejected token")
+    assert report.unindexed == ["extra.txt"]
+    assert "skipped document_id=5 filename=rejected.txt" in caplog.text
+    assert (
+        "Reconciliation: 6 rows selected = 2 VRT files + 1 missing + 1 empty + 1 rejected token + 1 failed; 1 unindexed files"
+        in caplog.text
+    )
+    assert not (output / "rejected.vrt").exists()
+
+
+def test_limit_applies_to_selected_rows(mixed_corpus: Path, tmp_path: Path) -> None:
+    _, report = _run(mixed_corpus, tmp_path / "vrt", FakeTagger(fail_on="fail", reject_on="reject"), limit=3)
+
+    assert report.selected == 3
+    assert report.produced == 1
+    assert len(report.skips) == 2
+    assert report.unindexed == ["extra.txt"]
+
+
+def test_annotate_corpus_follows_document_id_order(tmp_path: Path) -> None:
+    folder = tmp_path / "ordered"
+    folder.mkdir()
+    (folder / "a.txt").write_text(DOCUMENT_TWO, encoding="utf-8")
+    (folder / "b.txt").write_text(DOCUMENT_TWO, encoding="utf-8")
+    _write_index(folder, [_row(2, "a.txt"), _row(1, "b.txt")])
+
+    frame, _ = _run(folder, tmp_path / "vrt")
+
+    assert list(frame.document_name) == ["b", "a"]
 
 
 def test_annotate_corpus_keeps_going_when_one_document_fails(corpus_folder: Path, tmp_path: Path, caplog: Any) -> None:
-    frame = annotate.annotate_corpus(corpus_folder, tmp_path / "vrt", tagger=FakeTagger(fail_on="Regering-"))
+    frame, report = _run(corpus_folder, tmp_path / "vrt", FakeTagger(fail_on="Regering-"))
 
     assert list(frame.document_name) == ["two"]
-    assert "FAILED: one" in caplog.text
-    assert "1 of 2 documents failed" in caplog.text
+    assert [skip.filename for skip in report.skips] == ["one.txt"]
+    assert "skipped document_id=0 filename=one.txt: annotation failed" in caplog.text
 
 
-def test_annotate_corpus_raises_when_every_document_fails(corpus_folder: Path, tmp_path: Path) -> None:
-    every_document = FakeTagger(fail_on="")
-
+def test_annotate_corpus_raises_when_every_document_fails(corpus_folder: Path, tmp_path: Path, caplog: Any) -> None:
     with pytest.raises(ValueError, match="No document could be annotated"):
-        annotate.annotate_corpus(corpus_folder, tmp_path / "vrt", tagger=every_document)
+        _run(corpus_folder, tmp_path / "vrt", FakeTagger(fail_on=""))
+
+    assert "Reconciliation: 2 rows selected = 0 VRT files" in caplog.text
+    assert not (tmp_path / "vrt" / "vrt_index.csv").exists()
+
+
+def test_tokens_match_text_ignores_whitespace_and_punctuation_splits() -> None:
+    text = "Hej, du.\n\nJa."
+
+    assert annotate.tokens_match_text(text, SegmenterRepository.sentences_of_tokens(text))
+
+
+def test_tokens_match_text_finds_a_dropped_character() -> None:
+    text = "Hej, du.\n\nJa."
+    sentences = SegmenterRepository.sentences_of_tokens(text)
+    sentences[-1] = sentences[-1][:-1]
+
+    assert not annotate.tokens_match_text(text, sentences)
+
+
+def test_annotate_corpus_names_a_document_with_a_span_difference(
+    corpus_folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: Any
+) -> None:
+    real = SegmenterRepository.sentences_of_tokens
+
+    def drop_last_token(text: str) -> list[list[Span]]:
+        sentences = real(text)
+        if "stycke" in text:
+            sentences[-1] = sentences[-1][:-1]
+        return sentences
+
+    monkeypatch.setattr(SegmenterRepository, "sentences_of_tokens", staticmethod(drop_last_token))
+
+    _, report = _run(corpus_folder, tmp_path / "vrt")
+
+    assert [difference.filename for difference in report.span_differences] == ["two.txt"]
+    assert "Token span differences: 1: two.txt" in caplog.text
 
 
 def test_output_is_plain_verticalized_text(corpus_folder: Path, tmp_path: Path) -> None:
-    annotate.annotate_corpus(corpus_folder, tmp_path / "vrt", tagger=FakeTagger(), limit=1)
+    _run(corpus_folder, tmp_path / "vrt", limit=1)
 
     written = (tmp_path / "vrt" / "one.vrt").read_text(encoding="utf-8")
 
@@ -222,6 +443,6 @@ def test_to_vrt_of_a_tagged_document_matches_what_was_written(corpus_folder: Pat
     pipeline = annotate.AnnotationPipeline(tagger=FakeTagger())
     tagged = pipeline.annotate(annotate.parse_document("two.txt", DOCUMENT_TWO))
 
-    annotate.annotate_corpus(corpus_folder, tmp_path / "vrt", tagger=FakeTagger(), limit=2)
+    _run(corpus_folder, tmp_path / "vrt", limit=2)
 
     assert (tmp_path / "vrt" / "two.vrt").read_text(encoding="utf-8") == to_vrt(tagged)

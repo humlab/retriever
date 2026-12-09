@@ -5,7 +5,9 @@ article pipeline needs: a sentence in, a sentence of `Token` out. `stanza` and `
 `StanzaTagger` is built, so the module stays importable without them.
 """
 
+import hashlib
 import os
+from collections import Counter
 from os.path import isdir, join
 from typing import Any, Protocol
 
@@ -34,6 +36,8 @@ class Tagger(Protocol):
     """What the pipeline needs from a tagger, so tests can stand in for Stanza."""
 
     folder: str
+    fallbacks: Counter[str]
+    identity: dict[str, str]
 
     def tag_sentences(self, sentences: list[list[str]]) -> list[Sentence]: ...
 
@@ -69,6 +73,15 @@ def resolve_stanza_datadir(stanza_datadir: str | None) -> str:
         raise FileNotFoundError(f"Stanza model folder {folder} is missing: {', '.join(missing)}")
 
     return folder
+
+
+def file_sha256(path: str) -> str:
+    """Return the SHA-256 of a file as hex, reading it in 1 MiB blocks."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        while block := handle.read(1024 * 1024):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 class StanzaTagger:
@@ -126,6 +139,11 @@ class StanzaTagger:
 
         logger.debug(f"stanza: processors={processors} datadir={folder} use_gpu={use_gpu}")
         self.folder: str = folder
+        self.fallbacks: Counter[str] = Counter()
+        self.identity: dict[str, str] = {"tagger": "stanza", "stanza_datadir": folder, "stanza_version": stanza.__version__}
+        for key, name in (("lemma_model", "lem_model"), ("pos_model", "pos_model"), ("pretrain_pos_model", "pretrain_pos_model")):
+            self.identity[key] = models[name]
+            self.identity[f"{key}_sha256"] = file_sha256(join(folder, models[name]))
         self.nlp: Any = stanza.Pipeline(**options)
 
     def tag_sentence(self, tokens: list[str]) -> Sentence:
@@ -149,17 +167,24 @@ class StanzaTagger:
         if len(words) != len(tokens):
             raise ValueError(f"stanza returned {len(words)} words for {len(tokens)} tokens: {tokens!r}")
 
-        return Sentence(
-            tokens=[
+        tagged: list[Token] = []
+        for original, word in zip(tokens, words):
+            if not word.lemma:
+                self.fallbacks["lemma"] += 1
+            if not word.upos:
+                self.fallbacks["pos"] += 1
+            if not word.xpos:
+                self.fallbacks["xpos"] += 1
+            tagged.append(
                 Token(
                     word=original,
                     lemma=word.lemma or original.lower(),
                     pos=word.upos or "X",
                     xpos=word.xpos or word.upos or "X",
                 )
-                for original, word in zip(tokens, words)
-            ]
-        )
+            )
+
+        return Sentence(tokens=tagged)
 
     def tag_sentences(self, sentences: list[list[str]]) -> list[Sentence]:
         """Tag several pretokenized sentences.
