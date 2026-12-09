@@ -1,8 +1,11 @@
 """Turn a corpus of text files into a part-of-speech tagged VRT corpus.
 
 Each document file is dehyphenated, split into sentences and tokens, tagged with Stanza, and written as
-one VRT file. The corpus is either a folder of `.txt` files or a zip holding them. Every run needs the
-`document_index.csv` the corpus builder writes: its rows, in `document_id` order, decide which files are annotated.
+one VRT file, `<year>/<document_name>.vrt` under the run folder. The file is structured VRT, with a `<text>` element
+holding the document's index fields and one `<s>` element per sentence, or plain VRT when the run asks for it.
+
+The corpus is either a folder of `.txt` files or a zip holding them. Every run needs the `document_index.csv` the
+corpus builder writes: its rows, in `document_id` order, decide which files are annotated.
 
 This module holds the work; `scripts/annotate_corpus.py` is the command line in front of it.
 """
@@ -27,7 +30,7 @@ VRT_INDEX_NAME = "vrt_index.csv"
 DOCUMENT_INDEX_NAME = "document_index.csv"  # written by the corpus builder; every run needs it
 REQUIRED_INDEX_COLUMNS: tuple[str, ...] = ("document_id", "filename", "source", "date", "year", "media")
 
-# Corpus metadata carried into `vrt_index.csv`, since the VRT files hold no document attributes.
+# Corpus metadata carried into `vrt_index.csv` and the `<text>` element of structured VRT.
 METADATA_FIELDS: tuple[str, ...] = ("source", "date", "year", "media", "url")
 
 
@@ -58,6 +61,14 @@ class Document:
             dict[str, str]: One entry per name in `METADATA_FIELDS`, empty when the index row has no value.
         """
         return {name: self.metadata.get(name, "") for name in METADATA_FIELDS}
+
+    def text_attributes(self) -> dict[str, str]:
+        """Return the `<text>` attributes of structured VRT: `id`, `title`, then the index fields.
+
+        Returns:
+            dict[str, str]: Keys in the order of `vrt.TEXT_ATTRIBUTES`; `url` is empty when the index row has none.
+        """
+        return {"id": self.document_name, "title": self.title, **self.index_fields()}
 
 
 def _read_index_frame(handle: Any) -> pd.DataFrame:
@@ -100,7 +111,8 @@ def load_document_index(source: str | Path, document_index: str | Path | None = 
     Raises:
         FileNotFoundError: If there is no index, or the given index file does not exist.
         ValueError: If the source is neither a folder nor a zip, a required column is missing, `document_id` is not a
-            number, or a `document_id` or `filename` value is repeated.
+            number, a `document_id` or `filename` value is repeated, or a `year` value is not four digits (it becomes
+            a folder name).
     """
     location, frame = _read_index_source(Path(source), document_index)
 
@@ -120,6 +132,10 @@ def load_document_index(source: str | Path, document_index: str | Path | None = 
     duplicates = frame.loc[frame["document_id"].duplicated(), "document_id"].unique()
     if len(duplicates):
         raise ValueError(f"{location} repeats document_id values: {', '.join(map(str, duplicates[:5]))}")
+
+    bad_years = frame.loc[~frame["year"].str.fullmatch(r"\d{4}"), "year"].unique()
+    if len(bad_years):
+        raise ValueError(f"{location} has year values that are not four digits: {', '.join(map(repr, bad_years[:5]))}")
 
     return frame.sort_values("document_id").reset_index(drop=True)
 
@@ -357,8 +373,9 @@ def annotate_corpus(  # noqa: PLR0913, PLR0917 - the run's inputs; the index is 
     document_index: pd.DataFrame,
     dehyphenator: SwedishDehyphenator | None = None,
     limit: int | None = None,
+    plain: bool = False,
 ) -> tuple[pd.DataFrame, RunReport]:
-    """Annotate the documents the index selects and write one VRT file per document.
+    """Annotate the documents the index selects and write one VRT file per document, at `<year>/<document_name>.vrt`.
 
     Args:
         source (str | Path): Corpus folder or zip.
@@ -367,6 +384,8 @@ def annotate_corpus(  # noqa: PLR0913, PLR0917 - the run's inputs; the index is 
         document_index (pd.DataFrame): The checked index from `load_document_index`.
         dehyphenator (SwedishDehyphenator | None, optional): Dehyphenates each body when given. Defaults to None.
         limit (int | None, optional): Select only the first N index rows. Defaults to None.
+        plain (bool, optional): Write plain VRT, with no `<text>` or `<s>` elements. Defaults to False, which writes
+            structured VRT.
 
     Returns:
         tuple[pd.DataFrame, RunReport]: One row per VRT file (also written as `vrt_index.csv`), and the run report.
@@ -386,8 +405,8 @@ def annotate_corpus(  # noqa: PLR0913, PLR0917 - the run's inputs; the index is 
     for document in selection.documents:
         try:
             tagged = pipeline.annotate(document)
-            vrt_file = f"{document.document_name}.vrt"
-            write_vrt(folder / vrt_file, tagged)
+            vrt_file = f"{document.metadata['year']}/{document.document_name}.vrt"  # relative to the run folder
+            write_vrt(folder / vrt_file, tagged, None if plain else document.text_attributes())
         except ValueError as error:
             reason = f"rejected token: {error}" if isinstance(error, InvalidTokenError) else f"annotation failed: {error}"
             report.skips.append(Skip(document.document_id, document.filename, reason))

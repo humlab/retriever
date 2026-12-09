@@ -178,7 +178,7 @@ Write each article as a `<text>` element with `<s>` sentences, grouped by year, 
 
 **Readiness**
 
-Ready for a task plan.
+Implemented on 2026-12-09; evidence is in [the Phase 3 task plan](POS_TAGGED_VRT_CORPUS_PHASE_3_TASK_PLAN.md).
 
 ### Phase 4: Reproducible Reruns And Fixed Starting State
 

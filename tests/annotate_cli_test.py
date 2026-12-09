@@ -96,7 +96,7 @@ def test_main_writes_a_run_folder_with_vrt_index_and_log(corpus_folder: Path, tm
     )
 
     run = next((tmp_path / "vrt").iterdir())
-    assert (run / "one.vrt").is_file()
+    assert (run / "2020" / "one.vrt").is_file()
     assert (run / "vrt_index.csv").is_file()
     log = (run / "run.log").read_text(encoding="utf-8")
     assert "1 dashed forms: 0 resolved, 1 left dashed" in log
@@ -123,8 +123,8 @@ def test_main_dehyphenates_by_default_and_can_be_turned_off(corpus_folder: Path,
         verbose=1,
     )
 
-    with_dehyphen = next((tmp_path / "with").glob("*/one.vrt")).read_text(encoding="utf-8")
-    without_dehyphen = next((tmp_path / "without").glob("*/one.vrt")).read_text(encoding="utf-8")
+    with_dehyphen = next((tmp_path / "with").glob("*/2020/one.vrt")).read_text(encoding="utf-8")
+    without_dehyphen = next((tmp_path / "without").glob("*/2020/one.vrt")).read_text(encoding="utf-8")
 
     assert "Regeringens\tregeringens" in with_dehyphen
     assert "Regering-\tregering-" in without_dehyphen
@@ -163,7 +163,7 @@ def test_main_stops_before_writing_when_a_model_file_is_missing(corpus_folder: P
             dehyphen_folder=str(tmp_path / "dehyphen"),
         )
 
-    assert list(output.glob("*/*.vrt")) == []
+    assert list(output.glob("**/*.vrt")) == []
 
 
 def test_main_stops_before_loading_the_tagger_without_an_index(
@@ -197,7 +197,7 @@ def test_main_reads_a_document_index_outside_the_source(corpus_folder: Path, tmp
         dehyphen_folder=str(tmp_path / "dehyphen"),
     )
 
-    assert len(list((tmp_path / "vrt").glob("*/one.vrt"))) == 1
+    assert len(list((tmp_path / "vrt").glob("*/2020/one.vrt"))) == 1
 
 
 def test_main_exits_with_an_error_when_a_row_is_skipped(corpus_folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -209,7 +209,7 @@ def test_main_exits_with_an_error_when_a_row_is_skipped(corpus_folder: Path, tmp
 
     assert stopped.value.exit_code == 1
     run = next((tmp_path / "vrt").iterdir())
-    assert (run / "one.vrt").is_file()
+    assert (run / "2020" / "one.vrt").is_file()
     assert (run / "vrt_index.csv").is_file()
     assert "Reconciliation: 2 rows selected = 1 VRT files + 1 missing" in (run / "run.log").read_text(encoding="utf-8")
 
@@ -228,5 +228,24 @@ def test_main_reports_at_default_verbosity(corpus_folder: Path, tmp_path: Path, 
     )
 
     log = next((tmp_path / "vrt").glob("*/run.log")).read_text(encoding="utf-8")
-    for line in ("Reconciliation:", "Fallback tags: 0 lemma, 0 pos, 0 xpos", "Token span differences: 0", "added to the whitelist"):
+    for line in (
+        "Reconciliation:",
+        "Fallback tags: 0 lemma, 0 pos, 0 xpos",
+        "Token span differences: 0",
+        "added to the whitelist",
+        "VRT format: structured",
+    ):
         assert line in log
+
+
+def test_main_writes_plain_vrt_with_the_plain_option(corpus_folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(annotate_corpus, "StanzaTagger", lambda **_: FakeTagger())
+
+    annotate_corpus.main(
+        source=str(corpus_folder), output_folder=str(tmp_path / "vrt"), dehyphen_folder=str(tmp_path / "dehyphen"), plain=True
+    )
+
+    written = next((tmp_path / "vrt").glob("*/2020/one.vrt")).read_text(encoding="utf-8")
+    assert written
+    assert not any(line.startswith("<") for line in written.splitlines())
+    assert "VRT format: plain" in next((tmp_path / "vrt").glob("*/run.log")).read_text(encoding="utf-8")

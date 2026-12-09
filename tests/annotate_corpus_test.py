@@ -1,4 +1,5 @@
 # ruff: noqa: PLR2004 - the tests compare with the row and token counts of small synthetic corpora
+import re
 import zipfile
 from collections import Counter
 from pathlib import Path
@@ -277,16 +278,15 @@ def test_annotate_corpus_writes_one_vrt_and_one_index_row_per_document(corpus_fo
 
     frame, report = _run(corpus_folder, output)
 
-    assert sorted(path.name for path in output.glob("*.vrt")) == ["one.vrt", "two.vrt"]
+    assert sorted(path.name for path in output.glob("2020/*.vrt")) == ["one.vrt", "two.vrt"]
     assert list(frame.document_name) == ["one", "two"]
-    assert list(frame.vrt_file) == ["one.vrt", "two.vrt"]
+    assert list(frame.vrt_file) == ["2020/one.vrt", "2020/two.vrt"]
     assert list(frame.tagger) == ["stanza", "stanza"]
     assert report.selected == 2
     assert report.produced == 2
 
-    written = (output / "one.vrt").read_text(encoding="utf-8")
-    assert written.startswith("Regering-\tregering-\tNN\tNN.UTR.SIN\n")
-    assert "<" not in written  # plain verticalized text, with no structural elements
+    written = (output / "2020" / "one.vrt").read_text(encoding="utf-8")
+    assert "Regering-\tregering-\tNN\tNN.UTR.SIN\n" in written
 
     index = pd.read_csv(output / "vrt_index.csv", sep=";")
     assert list(index.columns) == [
@@ -311,10 +311,16 @@ def test_annotate_corpus_writes_one_vrt_and_one_index_row_per_document(corpus_fo
     assert list(index.dehyphen) == [False, False]
 
 
-def test_every_token_line_has_four_non_empty_fields(corpus_folder: Path, tmp_path: Path) -> None:
-    _run(corpus_folder, tmp_path / "vrt")
+@pytest.mark.parametrize("plain", [False, True])
+def test_every_token_line_has_four_non_empty_fields(corpus_folder: Path, tmp_path: Path, plain: bool) -> None:
+    _run(corpus_folder, tmp_path / "vrt", plain=plain)
 
-    lines = [line for path in (tmp_path / "vrt").glob("*.vrt") for line in path.read_text(encoding="utf-8").splitlines()]
+    lines = [
+        line
+        for path in (tmp_path / "vrt").glob("**/*.vrt")
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if not line.startswith("<")
+    ]
 
     assert lines
     assert all(len(line.split("\t")) == 4 and all(line.split("\t")) for line in lines)
@@ -333,7 +339,7 @@ def test_annotate_corpus_reconciles_every_selected_row(mixed_corpus: Path, tmp_p
 
     frame, report = _run(mixed_corpus, output, FakeTagger(fail_on="fail", reject_on="reject"))
 
-    assert sorted(path.name for path in output.glob("*.vrt")) == ["ok_a.vrt", "ok_b.vrt"]
+    assert sorted(path.name for path in output.glob("2020/*.vrt")) == ["ok_a.vrt", "ok_b.vrt"]
     assert list(frame.filename) == ["ok_a.txt", "ok_b.txt"]
     assert report.selected == 6
     assert report.produced + len(report.skips) == report.selected
@@ -348,7 +354,7 @@ def test_annotate_corpus_reconciles_every_selected_row(mixed_corpus: Path, tmp_p
         "Reconciliation: 6 rows selected = 2 VRT files + 1 missing + 1 empty + 1 rejected token + 1 failed; 1 unindexed files"
         in caplog.text
     )
-    assert not (output / "rejected.vrt").exists()
+    assert not (output / "2020" / "rejected.vrt").exists()
 
 
 def test_limit_applies_to_selected_rows(mixed_corpus: Path, tmp_path: Path) -> None:
@@ -422,9 +428,10 @@ def test_annotate_corpus_names_a_document_with_a_span_difference(
 
 
 def test_output_is_plain_verticalized_text(corpus_folder: Path, tmp_path: Path) -> None:
-    _run(corpus_folder, tmp_path / "vrt", limit=1)
+    frame, _ = _run(corpus_folder, tmp_path / "vrt", limit=1, plain=True)
 
-    written = (tmp_path / "vrt" / "one.vrt").read_text(encoding="utf-8")
+    assert list(frame.vrt_file) == ["2020/one.vrt"]
+    written = (tmp_path / "vrt" / "2020" / "one.vrt").read_text(encoding="utf-8")
 
     assert written == (
         "Regering-\tregering-\tNN\tNN.UTR.SIN\n"
@@ -443,6 +450,92 @@ def test_to_vrt_of_a_tagged_document_matches_what_was_written(corpus_folder: Pat
     pipeline = annotate.AnnotationPipeline(tagger=FakeTagger())
     tagged = pipeline.annotate(annotate.parse_document("two.txt", DOCUMENT_TWO))
 
-    _run(corpus_folder, tmp_path / "vrt", limit=2)
+    _run(corpus_folder, tmp_path / "vrt", limit=2, plain=True)
 
-    assert (tmp_path / "vrt" / "two.vrt").read_text(encoding="utf-8") == to_vrt(tagged)
+    assert (tmp_path / "vrt" / "2020" / "two.vrt").read_text(encoding="utf-8") == to_vrt(tagged)
+
+
+def test_annotate_corpus_writes_structured_vrt_by_default(tmp_path: Path) -> None:
+    folder = tmp_path / "processed"
+    folder.mkdir()
+    (folder / "one.txt").write_text(DOCUMENT_ONE, encoding="utf-8")
+    (folder / "two.txt").write_text(DOCUMENT_TWO, encoding="utf-8")
+    _write_index(folder, [_row(0, "one.txt", url="https://example.org/1"), _row(1, "two.txt", url="")])
+    output = tmp_path / "vrt"
+
+    _run(folder, output)
+
+    assert (output / "2020" / "one.vrt").read_text(encoding="utf-8") == (
+        '<text id="one" title="Första rubriken" source="Kuriren" date="2020-12-04" year="2020" media="webb"'
+        ' url="https://example.org/1">\n'
+        '<s id="one-1">\n'
+        "Regering-\tregering-\tNN\tNN.UTR.SIN\n"
+        "ens\tens\tNN\tNN.UTR.SIN\n"
+        "beslut\tbeslut\tNN\tNN.UTR.SIN\n"
+        ".\t.\tNN\tNN.UTR.SIN\n"
+        "</s>\n"
+        '<s id="one-2">\n'
+        "Ett\tett\tNN\tNN.UTR.SIN\n"
+        "till\ttill\tNN\tNN.UTR.SIN\n"
+        ".\t.\tNN\tNN.UTR.SIN\n"
+        "</s>\n"
+        "</text>\n"
+    )
+    two = (output / "2020" / "two.vrt").read_text(encoding="utf-8")
+    assert two.startswith('<text id="two" ')
+    assert two.endswith("</text>\n")
+    assert "url=" not in two
+
+
+def test_annotate_corpus_groups_files_by_year(tmp_path: Path) -> None:
+    folder = tmp_path / "processed"
+    folder.mkdir()
+    (folder / "one.txt").write_text(DOCUMENT_ONE, encoding="utf-8")
+    (folder / "two.txt").write_text(DOCUMENT_TWO, encoding="utf-8")
+    _write_index(folder, [_row(0, "one.txt", year="2019"), _row(1, "two.txt", year="2020")])
+    output = tmp_path / "vrt"
+
+    frame, _ = _run(folder, output)
+
+    assert (output / "2019" / "one.vrt").is_file()
+    assert (output / "2020" / "two.vrt").is_file()
+    assert list(frame.vrt_file) == ["2019/one.vrt", "2020/two.vrt"]
+    assert list(pd.read_csv(output / "vrt_index.csv", sep=";").vrt_file) == ["2019/one.vrt", "2020/two.vrt"]
+
+
+def test_annotate_corpus_escapes_markup_in_structured_vrt(tmp_path: Path) -> None:
+    folder = tmp_path / "processed"
+    folder.mkdir()
+    (folder / "one.txt").write_text('Tom & "Jerry" <x>\n\nAT&T säger <hej> "nu".\n', encoding="utf-8")
+    _write_index(folder, [_row(0, "one.txt")])
+    output = tmp_path / "vrt"
+
+    _run(folder, output)
+
+    lines = (output / "2020" / "one.vrt").read_text(encoding="utf-8").splitlines()
+    assert 'title="Tom &amp; &quot;Jerry&quot; &lt;x&gt;"' in lines[0]
+    token_text = "\n".join(line for line in lines if not line.startswith("<"))
+    for entity in ("&amp;", "&lt;", "&gt;", "&quot;"):
+        assert entity in token_text
+    assert not re.search(r"&(?!amp;|lt;|gt;|quot;|apos;)", "\n".join(lines))
+    assert all(line.startswith(("<text ", "<s ", "</s>", "</text>")) for line in lines if line.startswith("<"))
+
+
+def test_annotate_corpus_logs_a_rejected_token_in_structured_vrt(mixed_corpus: Path, tmp_path: Path, caplog: Any) -> None:
+    output = tmp_path / "vrt"
+
+    _, report = _run(mixed_corpus, output, FakeTagger(reject_on="reject"))
+
+    reasons = {skip.filename: skip.reason for skip in report.skips}
+    assert reasons["rejected.txt"].startswith("rejected token")
+    assert "skipped document_id=5 filename=rejected.txt: rejected token" in caplog.text
+    assert "'reject'" in caplog.text
+    assert not (output / "2020" / "rejected.vrt").exists()
+
+
+@pytest.mark.parametrize("year", ["", "20", "../x"])
+def test_load_document_index_refuses_a_year_that_is_not_four_digits(tmp_path: Path, year: str) -> None:
+    _write_index(tmp_path, [_row(0, "one.txt", year=year)])
+
+    with pytest.raises(ValueError, match="year values that are not four digits"):
+        annotate.load_document_index(tmp_path)

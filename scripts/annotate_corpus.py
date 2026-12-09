@@ -1,8 +1,9 @@
 """Command line for the annotation pipeline in `src/pipeline.py`.
 
 The work lives in the library module; this file parses the options, sets up logging, and hands the run
-to `annotate_corpus`. Each run gets its own folder under `--output-folder`, holding the VRT files,
-`vrt_index.csv` and `run.log`.
+to `annotate_corpus`. Each run gets its own folder under `--output-folder`, holding one folder per year with the
+VRT files, `vrt_index.csv` and `run.log`. The files are structured VRT (`<text>` and `<s>` elements) unless
+`--plain` is given.
 
 Every run needs the corpus builder's `document_index.csv` (inside the source, or given with
 `--document-index`). Its rows, in `document_id` order, decide which files are annotated. `run.log` keeps the
@@ -38,6 +39,7 @@ def main(  # noqa: PLR0913, PLR0917 - these are the options of the command line,
     dehyphen_folder: str = DEHYPHEN_FOLDER,
     word_frequencies: str | None = None,
     dehyphen: bool = True,
+    plain: bool = False,
     limit: int | None = None,
     verbose: Annotated[int, typer.Option("-v", "--verbose", count=True, help="Say more: -v for progress, -vv for detail.")] = 0,
 ) -> None:
@@ -55,6 +57,8 @@ def main(  # noqa: PLR0913, PLR0917 - these are the options of the command line,
             `dehyphen_folder`.
         dehyphen (bool, optional): Dehyphenate each body before tokenizing. Pass `--no-dehyphen` to annotate the
             raw text. Defaults to True.
+        plain (bool, optional): Write plain VRT, one token per line with no `<text>` or `<s>` elements. Defaults to False,
+            which writes structured VRT.
         limit (int | None, optional): Annotate only the first N index rows. Defaults to None.
         verbose (int, optional): How many -v flags were given. Defaults to 0.
     """
@@ -79,7 +83,7 @@ def main(  # noqa: PLR0913, PLR0917 - these are the options of the command line,
 
         tagger = StanzaTagger(stanza_datadir=stanza_datadir)
         try:
-            frame, report = annotate_corpus(source, run_folder, tagger, index, dehyphenator=dehyphenator, limit=limit)
+            frame, report = annotate_corpus(source, run_folder, tagger, index, dehyphenator=dehyphenator, limit=limit, plain=plain)
         finally:
             if dehyphenator is not None:
                 dehyphenator.flush()
@@ -87,6 +91,7 @@ def main(  # noqa: PLR0913, PLR0917 - these are the options of the command line,
         fallbacks = tagger.fallbacks
         logger.info(f"Fallback tags: {fallbacks['lemma']} lemma, {fallbacks['pos']} pos, {fallbacks['xpos']} xpos")
         logger.info(f"dehyphen: {dehyphenator.report}" if dehyphenator is not None else "dehyphen: off")
+        logger.info(f"VRT format: {'plain' if plain else 'structured'}")
         logger.info(f"Run summary: {len(frame)} documents, {int(frame.num_tokens.sum())} tokens written to {run_folder}")
 
         if report.skips:
