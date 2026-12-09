@@ -19,8 +19,9 @@ class Token:
     Attributes:
         word (str): The token text as it appears in the corpus.
         lemma (str): The lemma, or the lowercased word when the tagger gives none.
-        pos (str): Universal part-of-speech tag.
-        xpos (str): Language-specific part-of-speech tag.
+        pos (str): The tag the Stanza model returns, in the SUC style (for example `NN`, `VB`, `MAD`). It is not a
+            Universal POS tag.
+        xpos (str): The morphosyntactic form of the tag (for example `NN.UTR.SIN.IND.NOM`).
     """
 
     word: str

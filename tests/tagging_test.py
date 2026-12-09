@@ -11,7 +11,13 @@ from vrt import Token
 
 def _model_folder(tmp_path: Path) -> Path:
     folder = tmp_path / "models"
-    for name in ("lem/sv_suc_lemmatizer.pt", "pos/full_sv_talbanken_tagger.pt", "pos/full_sv_talbanken.pretrain.pt"):
+    for name in (
+        "lem/sv_suc_lemmatizer.pt",
+        "pos/full_sv_talbanken_tagger.pt",
+        "pos/full_sv_talbanken.pretrain.pt",
+        "resources.json",
+        "sv/pretrain/conll17.pt",
+    ):
         (folder / name).parent.mkdir(parents=True, exist_ok=True)
         (folder / name).write_text("", encoding="utf-8")
     return folder
@@ -62,6 +68,7 @@ def test_the_pipeline_gets_the_model_paths_and_pretokenized_input(models: Path, 
     assert options["pretrain_pos_model"] == str(models / "pos" / "full_sv_talbanken.pretrain.pt")
     assert options["tokenize_pretokenized"] is True
     assert options["use_gpu"] is False
+    assert options["download_method"] is None
     assert options["lang"] == "sv"
     assert tagger.folder == str(models)
 
@@ -118,3 +125,23 @@ def test_the_model_folder_falls_back_to_the_environment(models: Path, monkeypatc
     monkeypatch.setenv("STANZA_DATADIR", str(models))
 
     assert resolve_stanza_datadir(None) == str(models)
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [
+        "lem/sv_suc_lemmatizer.pt",
+        "pos/full_sv_talbanken_tagger.pt",
+        "pos/full_sv_talbanken.pretrain.pt",
+        "resources.json",
+        "sv/pretrain/conll17.pt",
+    ],
+)
+def test_each_required_file_is_checked_before_the_pipeline_is_built(models: Path, fake_stanza: type[_Pipeline], missing: str) -> None:
+    fake_stanza.options = {}
+    (models / missing).unlink()
+
+    with pytest.raises(FileNotFoundError, match=f"is missing: {missing}"):
+        StanzaTagger(stanza_datadir=str(models))
+
+    assert fake_stanza.options == {}

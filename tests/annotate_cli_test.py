@@ -39,7 +39,13 @@ def test_resolve_stanza_datadir_names_the_models_that_are_missing(tmp_path: Path
 
 def _model_folder(tmp_path: Path) -> Path:
     folder = tmp_path / "models"
-    for name in ("lem/sv_suc_lemmatizer.pt", "pos/full_sv_talbanken_tagger.pt", "pos/full_sv_talbanken.pretrain.pt"):
+    for name in (
+        "lem/sv_suc_lemmatizer.pt",
+        "pos/full_sv_talbanken_tagger.pt",
+        "pos/full_sv_talbanken.pretrain.pt",
+        "resources.json",
+        "sv/pretrain/conll17.pt",
+    ):
         (folder / name).parent.mkdir(parents=True, exist_ok=True)
         (folder / name).write_text("", encoding="utf-8")
     return folder
@@ -120,3 +126,19 @@ def test_main_keeps_the_whitelist_between_runs(corpus_folder: Path, tmp_path: Pa
 
     assert (tmp_path / "dehyphen" / "dehyphen_whitelist.txt.gz").is_file()
     assert (tmp_path / "dehyphen" / "dehyphen_unresolved.txt.gz").is_file()
+
+
+def test_main_stops_before_writing_when_a_model_file_is_missing(corpus_folder: Path, tmp_path: Path) -> None:
+    models = _model_folder(tmp_path)
+    (models / "sv" / "pretrain" / "conll17.pt").unlink()
+    output = tmp_path / "vrt"
+
+    with pytest.raises(FileNotFoundError, match="sv/pretrain/conll17.pt"):
+        annotate_corpus.main(
+            source=str(corpus_folder),
+            output_folder=str(output),
+            stanza_datadir=str(models),
+            dehyphen_folder=str(tmp_path / "dehyphen"),
+        )
+
+    assert list(output.glob("*/*.vrt")) == []

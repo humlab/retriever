@@ -22,6 +22,10 @@ STANZA_MODELS: dict[str, dict[str, str]] = {
     }
 }
 
+# Stanza reads the manifest and the Swedish word vectors even when every model path is given.
+STANZA_MANIFEST = "resources.json"
+STANZA_PRETRAIN_VECTORS = join("sv", "pretrain", "conll17.pt")
+
 DEFAULT_LANGUAGE = "sv"
 DEFAULT_PROCESSORS = "tokenize,lemma,pos"
 
@@ -53,7 +57,14 @@ def resolve_stanza_datadir(stanza_datadir: str | None) -> str:
         raise FileNotFoundError(f"Stanza model folder does not exist: {folder}")
 
     expected = STANZA_MODELS[DEFAULT_LANGUAGE]
-    missing = [name for name in (expected["lem_model"], expected["pos_model"]) if not os.path.isfile(join(folder, name))]
+    required = (
+        expected["lem_model"],
+        expected["pos_model"],
+        expected["pretrain_pos_model"],
+        STANZA_MANIFEST,
+        STANZA_PRETRAIN_VECTORS,
+    )
+    missing = [name for name in required if not os.path.isfile(join(folder, name))]
     if missing:
         raise FileNotFoundError(f"Stanza model folder {folder} is missing: {', '.join(missing)}")
 
@@ -109,6 +120,7 @@ class StanzaTagger:
             "tokenize_pretokenized": True,  # each line is one sentence of whitespace-separated tokens
             "tokenize_no_ssplit": True,
             "use_gpu": use_gpu,
+            "download_method": None,  # the run must use only the local model folder, never the Stanza server
             "verbose": False,
         }
 

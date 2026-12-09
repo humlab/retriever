@@ -59,9 +59,19 @@ uv sync --extra annotate
 uv run python scripts/annotate_corpus.py data/processed/<run timestamp> --stanza-datadir /data/sparv/models/stanza
 ```
 
+The tagger loads only local files and never contacts the Stanza server. The model folder must contain these files, and the run stops before it processes any document if one is missing:
+
+- `lem/sv_suc_lemmatizer.pt`
+- `pos/full_sv_talbanken_tagger.pt`
+- `pos/full_sv_talbanken.pretrain.pt`
+- `sv/pretrain/conll17.pt`
+- `resources.json`
+
+The models and `word-frequencies.pkl` are not distributed with Retriever. `models/` and `data/` are ignored by git, and no model or frequency file is committed or packaged. [docs/annotation_resources.md](docs/annotation_resources.md) records the size, checksum and origin of the files used so far, and how the tagging compares with `pyriksprot_tagger`.
+
 The source is either a run folder or the zip `--zip-output` writes. Each run writes one `.vrt` file per document, `vrt_index.csv`, and `run.log` to `data/vrt/<run timestamp>/`.
 
-- Each document is dehyphenated, split into sentences, tokenized, tagged, and written as plain VRT: one token per line with the tab-separated columns `word`, `lemma`, `pos` and `xpos`. The files carry no structural elements and no document attributes, so a document's metadata lives in `document_index.csv` and `vrt_index.csv`.
+- Each document is dehyphenated, split into sentences, tokenized, tagged, and written as plain VRT: one token per line with the tab-separated columns `word`, `lemma`, `pos` and `xpos`. `pos` is the tag the Stanza model returns, in the SUC style (for example `NN`, `VB`, `MAD`), and `xpos` is its morphosyntactic form (for example `NN.UTR.SIN.IND.NOM`). The files carry no structural elements and no document attributes, so a document's metadata lives in `document_index.csv` and `vrt_index.csv`.
 - `vrt_index.csv` also repeats the documents' `source`, `date`, `year`, `media` and `url`, so a VRT file can be tied back to its metadata without reading the corpus index.
 - Dehyphenation reads `word-frequencies.pkl` from `data/dehyphen/`, or the file given with `--word-frequencies`, and keeps its whitelist and unresolved forms there between runs. Forms not resolved by rules, the whitelist, or unequal frequencies remain unresolved for review. To make a decision, add the joined or hyphenated word, one per line, to `dehyphen_whitelist.txt.gz`.
 - `--no-dehyphen` annotates the raw text.
